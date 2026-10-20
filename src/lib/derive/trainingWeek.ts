@@ -1,9 +1,10 @@
 // One week of training, runs and workouts together. Extracted because the week
 // window was being recomputed in two places (the Today card and the widget
 // effect), and the workout row plus the scheduler would have made it four.
-import type { ActivityRow, ScheduleDayRow, WorkoutSessionRow } from "../db/schema";
+import type { ActivityRow, ChallengeLogRow, ChallengeRow, ScheduleDayRow, WorkoutSessionRow } from "../db/schema";
 import { countsTowardWeek } from "./workout";
 import { weekStartOf } from "./weekly";
+import { dayState, logId, type DayState } from "./daily";
 import { isoDate, parseGarminLocal } from "../format";
 
 export interface TrainingDay {
@@ -15,6 +16,8 @@ export interface TrainingDay {
   /** fulfilment is derived, never stored: runs arrive from Garmin long after a
    *  slot was written, so a stored flag would go stale */
   slots: { kind: "workout" | "run" | "rest"; planId?: string | null; fulfilled: boolean }[];
+  /** one state per daily challenge, in the order of `week.daily.challenges` */
+  daily: DayState[];
 }
 
 export interface TrainingWeek {
@@ -22,6 +25,14 @@ export interface TrainingWeek {
   weekStartIso: string;
   runs: { done: number; planned: number; km: number };
   workouts: { done: number; planned: number; floor: number; letters: string[] };
+  /** completions this week against every day a challenge applied to (the
+   *  future included, the days before it was added not) */
+  daily: {
+    challenges: ChallengeRow[];
+    done: number;
+    possible: number;
+    perChallenge: { done: number; possible: number }[];
+  };
   days: TrainingDay[];
 }
 
@@ -40,6 +51,9 @@ export function buildTrainingWeek(args: {
   schedule?: ScheduleDayRow[];
   /** derived session letters for upcoming workout slots, keyed "date#index" */
   assigned?: Map<string, string>;
+  /** active daily challenges, and their logs for (at least) this week */
+  challenges?: ChallengeRow[];
+  challengeLogs?: ChallengeLogRow[];
   goals: { runsPerWeek: number; workoutsPerWeek: number; minWorkoutsPerWeek: number };
   now?: Date;
 }): TrainingWeek {
@@ -47,6 +61,9 @@ export function buildTrainingWeek(args: {
   const { start, end } = weekRange(args.weeksBack ?? 0, now);
   const startIso = isoDate(start);
   const todayIso = isoDate(now);
+  const challenges = args.challenges ?? [];
+  const logsById = new Map((args.challengeLogs ?? []).map((l) => [l.id, l]));
+  const perChallenge = challenges.map(() => ({ done: 0, possible: 0 }));
 
   const runsIn = args.runs.filter((r) => {
     const d = parseGarminLocal(r.startTimeLocal);
@@ -67,12 +84,20 @@ export function buildTrainingWeek(args: {
     const planned = args.schedule?.find((s) => s.date === iso)?.slots ?? [];
     let runsLeft = dayRuns.length;
     let sessionsLeft = daySessions.length;
+    const daily = challenges.map((c, ci) => {
+      const state = dayState(c, iso, todayIso, logsById.get(logId(iso, c.id)));
+      if (state === "done") perChallenge[ci].done++;
+      // the future counts toward what is possible; the days before it existed do not
+      if (state === "done" || iso >= c.since) perChallenge[ci].possible++;
+      return state;
+    });
     days.push({
       date: iso,
       isToday: iso === todayIso,
       isPast: iso < todayIso,
       runs: dayRuns,
       sessions: daySessions,
+      daily,
       slots: planned.map((slot, index) => {
         // the letter comes from the upcoming order, not from the stored slot
         const planId = slot.kind === "workout" ? (args.assigned?.get(`${iso}#${index}`) ?? slot.planId) : slot.planId;
@@ -109,6 +134,12 @@ export function buildTrainingWeek(args: {
       planned: args.goals.workoutsPerWeek,
       floor: args.goals.minWorkoutsPerWeek,
       letters: sessionsIn.map((s) => s.planId),
+    },
+    daily: {
+      challenges,
+      done: perChallenge.reduce((s, p) => s + p.done, 0),
+      possible: perChallenge.reduce((s, p) => s + p.possible, 0),
+      perChallenge,
     },
     days,
   };

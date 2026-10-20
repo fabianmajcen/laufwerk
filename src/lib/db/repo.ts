@@ -126,5 +126,7 @@ export async function exportAll() {
     workoutPlans: await db.workoutPlans.toArray(),
     workoutSessions: await db.workoutSessions.toArray(),
     schedule: await db.schedule.toArray(),
+    challenges: await db.challenges.toArray(),
+    challengeLogs: await db.challengeLogs.toArray(),
   };
 }

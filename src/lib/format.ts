@@ -58,6 +58,13 @@ export function isoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/** "YYYY-MM-DD" shifted by whole days. Built from calendar fields, never by
+ *  adding 86400000 ms, which lands on the wrong date across a DST change. */
+export function addDays(iso: string, n: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return isoDate(new Date(y, m - 1, d + n));
+}
+
 /** m/s -> min/km (null when not moving) */
 export function speedToPace(mps: number | null | undefined): number | null {
   if (mps == null || mps <= 0.5) return null;

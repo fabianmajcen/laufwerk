@@ -48,10 +48,36 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/week_widget_info" />
         </receiver>
+
+        <!-- Reminder alarms and the notification buttons arrive by explicit
+             intent; the filter is for the system broadcasts after which the
+             alarm must be set again. Not exported: system broadcasts still
+             reach it, other apps cannot. -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- reminders: the runtime prompt (Android 13+), re-arming after a reboot,
+         and exact alarms so 07:30 means 07:30. USE_EXACT_ALARM is granted at
+         install on Android 13+; Play would restrict it to alarm and calendar
+         apps, but this APK is sideloaded. Android 12 gets the older permission,
+         which it grants by default. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
 </manifest>

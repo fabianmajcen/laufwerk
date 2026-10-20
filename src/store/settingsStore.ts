@@ -25,6 +25,22 @@ export interface WorkoutParams {
   defaultRestSec: number;
 }
 
+/** What the app tracks besides runs. Both default on: switching one off hides
+ *  it everywhere (tab, week strip, widget) but never deletes its data. */
+export interface Features {
+  /** the A/B/C calisthenics plan: Train tab, guided player, workout slots */
+  workouts: boolean;
+  /** small daily challenges: push-ups, handstand practice, meditation */
+  daily: boolean;
+}
+
+export interface ReminderParams {
+  /** a morning heads-up on days with a run (or workout) in the week plan */
+  planned: boolean;
+  /** local "HH:MM" */
+  plannedAt: string;
+}
+
 interface SettingsState {
   backfillDays: number;
   /** per-day metrics are the expensive ones; readiness/status need less depth */
@@ -33,9 +49,13 @@ interface SettingsState {
   theme: "dark" | "light" | "system";
   plan: PlanParams;
   workouts: WorkoutParams;
-  set: (partial: Partial<Omit<SettingsState, "set" | "setPlan" | "setWorkouts">>) => void;
+  features: Features;
+  reminders: ReminderParams;
+  set: (partial: Partial<Omit<SettingsState, "set" | "setPlan" | "setWorkouts" | "setFeatures" | "setReminders">>) => void;
   setPlan: (partial: Partial<PlanParams>) => void;
   setWorkouts: (partial: Partial<WorkoutParams>) => void;
+  setFeatures: (partial: Partial<Features>) => void;
+  setReminders: (partial: Partial<ReminderParams>) => void;
 }
 
 export const useSettings = create<SettingsState>()(
@@ -56,9 +76,13 @@ export const useSettings = create<SettingsState>()(
         askToScheduleNext: true,
         defaultRestSec: 90,
       },
+      features: { workouts: true, daily: true },
+      reminders: { planned: false, plannedAt: "07:30" },
       set: (partial) => set(partial),
       setPlan: (partial) => set((s) => ({ plan: { ...s.plan, ...partial } })),
       setWorkouts: (partial) => set((s) => ({ workouts: { ...s.workouts, ...partial } })),
+      setFeatures: (partial) => set((s) => ({ features: { ...s.features, ...partial } })),
+      setReminders: (partial) => set((s) => ({ reminders: { ...s.reminders, ...partial } })),
     }),
     {
       name: "laufwerk-settings",
@@ -76,6 +100,8 @@ export const useSettings = create<SettingsState>()(
           ...p,
           plan: { ...current.plan, ...(p.plan ?? {}) },
           workouts: { ...current.workouts, ...(p.workouts ?? {}) },
+          features: { ...current.features, ...(p.features ?? {}) },
+          reminders: { ...current.reminders, ...(p.reminders ?? {}) },
         };
       },
     },

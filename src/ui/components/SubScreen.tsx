@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 /** Pushed detail screen with back header — the home of advanced stats. */
 export function SubScreen({
@@ -32,12 +32,15 @@ export function ExploreRow({
   onClick,
   icon,
   iconClass,
+  iconStyle,
 }: {
   title: string;
   subtitle: string;
   onClick: () => void;
   icon?: ReactNode;
   iconClass?: string;
+  /** for a colour that is not a class, e.g. a challenge's own */
+  iconStyle?: CSSProperties;
 }) {
   return (
     <button
@@ -45,7 +48,10 @@ export function ExploreRow({
       className="flex w-full items-center gap-3 border-t border-hairline px-1 py-3 text-left first:border-t-0 active:opacity-70"
     >
       {icon && (
-        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-page ${iconClass ?? "text-ink-2"}`}>
+        <span
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-page ${iconClass ?? "text-ink-2"}`}
+          style={iconStyle}
+        >
           {icon}
         </span>
       )}

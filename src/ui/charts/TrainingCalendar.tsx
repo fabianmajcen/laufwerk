@@ -15,8 +15,11 @@ const MONTHS = 3;
 export function TrainingCalendar({ onOpenDay }: { onOpenDay?: (date: string) => void }) {
   const rows = useWellnessRange("sleep", MONTHS * 31);
   const runs = useRuns();
-  const sessions = useWorkoutSessions(MONTHS * 31);
+  const allSessions = useWorkoutSessions(MONTHS * 31);
   const theme = useSettings((s) => s.theme);
+  // with workouts switched off the grid is sleep and runs only
+  const workoutsOn = useSettings((s) => s.features.workouts);
+  const sessions = workoutsOn ? allSessions : undefined;
 
   const option = useMemo(() => {
     const t = tokens();
@@ -118,7 +121,11 @@ export function TrainingCalendar({ onOpenDay }: { onOpenDay?: (date: string) => 
     <Card
       kicker="Rhythm"
       title="Last 3 months"
-      info="Cells show the sleep score, brighter is better. Green rings mark run days and copper dots mark calisthenics sessions, so the whole training rhythm sits on one grid. Tap a day for its summary."
+      info={
+        workoutsOn
+          ? "Cells show the sleep score, brighter is better. Green rings mark run days and copper dots mark calisthenics sessions, so the whole training rhythm sits on one grid. Tap a day for its summary."
+          : "Cells show the sleep score, brighter is better. Green rings mark run days, so the training rhythm sits on one grid. Tap a day for its summary."
+      }
     >
       <EChart
         option={option}
@@ -138,7 +145,7 @@ export function TrainingCalendar({ onOpenDay }: { onOpenDay?: (date: string) => 
         items={[
           { swatch: "gradient", gradient: "linear-gradient(to right, color-mix(in srgb, var(--recency-lo) 45%, var(--card)), var(--recency-lo), var(--recency-hi))", label: "sleep low → high" },
           { swatch: "ring", color: "var(--status-good)", label: "run" },
-          { swatch: "dot", color: "var(--elevation)", label: "workout" },
+          ...(workoutsOn ? [{ swatch: "dot" as const, color: "var(--elevation)", label: "workout" }] : []),
         ]}
       />
     </Card>

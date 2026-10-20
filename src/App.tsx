@@ -19,6 +19,7 @@ import { WorkoutRuntime } from "./ui/workout/WorkoutRuntime";
 import { WorkoutPlayer } from "./ui/workout/WorkoutPlayer";
 import { WorkoutMiniBar } from "./ui/workout/WorkoutMiniBar";
 import { WorkoutFinishedSheet, StaleSessionSheet } from "./ui/workout/WorkoutSheets";
+import { NativeBridge } from "./ui/NativeBridge";
 import { isMockMode } from "./dev/mockSync";
 import { isSyncRunning, syncNow } from "./lib/sync/engine";
 import { popBack, useBackHandler } from "./lib/backstack";
@@ -42,11 +43,20 @@ export default function App() {
   const theme = useSettings((s) => s.theme);
   const workoutSession = useWorkout((s) => s.session);
   const playerOpen = useWorkout((s) => s.playerOpen);
+  const workoutsOn = useSettings((s) => s.features.workouts);
+  // the Train tab is the workouts feature; with it off, land on Today instead
+  const shownTab = tab === "training" && !workoutsOn ? "today" : tab;
 
   useBackHandler(
     settingsOpen,
     useCallback(() => setSettingsOpen(false), []),
   );
+
+  // a tapped reminder lands on Today, even from inside Settings
+  const dailyFocus = useUi((s) => s.dailyFocus);
+  useEffect(() => {
+    if (dailyFocus) setSettingsOpen(false);
+  }, [dailyFocus]);
 
   useEffect(() => {
     const dark =
@@ -128,6 +138,9 @@ export default function App() {
           : undefined
       }
     >
+      {/* headless: widget snapshot, reminder schedule, notification taps */}
+      <NativeBridge />
+
       {/* headless: owns the rest alarm, cues and wake lock for as long as a
           session exists, so they keep working while the player is minimized */}
       {workoutSession && <WorkoutRuntime />}
@@ -142,18 +155,20 @@ export default function App() {
             <Settings onBack={() => setSettingsOpen(false)} />
           ) : (
             <>
-              {tab === "today" && <TodayTab onOpenSettings={() => setSettingsOpen(true)} />}
-              {tab === "training" && <TrainingTab />}
-              {tab === "runs" && <RunsTab />}
-              {tab === "sleep" && <SleepTab />}
-              {tab === "trends" && <TrendsTab />}
+              {shownTab === "today" && <TodayTab onOpenSettings={() => setSettingsOpen(true)} />}
+              {shownTab === "training" && <TrainingTab />}
+              {shownTab === "runs" && <RunsTab />}
+              {shownTab === "sleep" && <SleepTab />}
+              {shownTab === "trends" && <TrendsTab />}
             </>
           )}
         </PullToSync>
       )}
 
       {workoutSession && !playerOpen && <WorkoutMiniBar />}
-      {!settingsOpen && !playerOpen && <TabBar active={tab} onChange={setTab} />}
+      {!settingsOpen && !playerOpen && (
+        <TabBar active={shownTab} onChange={setTab} hidden={workoutsOn ? [] : ["training"]} />
+      )}
       <WorkoutFinishedSheet />
       <StaleSessionSheet />
     </div>

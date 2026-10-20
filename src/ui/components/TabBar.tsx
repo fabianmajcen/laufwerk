@@ -12,7 +12,16 @@ const TABS: { id: TabId; label: string; icon: (active: boolean) => React.ReactNo
   { id: "trends", label: "Trends", icon: (a) => <TrendIcon active={a} /> },
 ];
 
-export function TabBar({ active, onChange }: { active: TabId; onChange: (t: TabId) => void }) {
+export function TabBar({
+  active,
+  onChange,
+  hidden = [],
+}: {
+  active: TabId;
+  onChange: (t: TabId) => void;
+  /** tabs whose feature is switched off in Settings */
+  hidden?: TabId[];
+}) {
   return (
     <nav
       className="flex shrink-0 border-t border-hairline bg-card"
@@ -20,7 +29,7 @@ export function TabBar({ active, onChange }: { active: TabId; onChange: (t: TabI
       // edge-to-edge. No floor here: with no inset this is exactly as before.
       style={{ paddingBottom: "max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px))" }}
     >
-      {TABS.map((t) => {
+      {TABS.filter((t) => !hidden.includes(t.id)).map((t) => {
         const isActive = t.id === active;
         return (
           <button
@@ -35,8 +44,8 @@ export function TabBar({ active, onChange }: { active: TabId; onChange: (t: TabI
             }`}
           >
             {t.icon(isActive)}
-            {/* five tabs share the width, so never let a label wrap and break
-                the h-14 vertical centering */}
+            {/* up to five tabs share the width, so never let a label wrap and
+                break the h-14 vertical centering */}
             <span className="whitespace-nowrap">{t.label}</span>
           </button>
         );

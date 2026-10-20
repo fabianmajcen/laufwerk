@@ -132,6 +132,42 @@ export function DumbbellGlyph({ size = 14 }: { size?: number }) {
   );
 }
 
+/** Daily challenges: a check in a circle, the same mark a done challenge gets. */
+export function CheckCircleIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg {...S} width={size} height={size}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M8.3 12.4l2.6 2.6 4.9-5.2" />
+    </svg>
+  );
+}
+
+/** Streak flame. Filled, so it still reads at 12px beside a number. */
+export function FlameIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M12.6 2.2c.3 2.6-.7 4.4-2.2 6-1.6 1.7-3.6 3.6-3.6 6.9A5.3 5.3 0 0 0 12 20.5a5.3 5.3 0 0 0 5.3-5.4c0-2-.8-3.4-1.6-4.6-.3 1.3-1 2.3-2.1 2.8.5-3.7-.2-8-1-11.1z" />
+    </svg>
+  );
+}
+
+export function BellIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg {...S} width={size} height={size} strokeWidth={2}>
+      <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z" />
+      <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
+export function PlusIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg {...S} width={size} height={size} strokeWidth={2}>
+      <path d="M12 5.5v13M5.5 12h13" />
+    </svg>
+  );
+}
+
 export function FootprintsIcon() {
   return (
     <svg {...S}>

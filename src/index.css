@@ -39,6 +39,15 @@
   --status-critical: #d03b3b;
 
   --start-dot: #2ca02c;
+
+  /* daily challenges: no blue (blue is "run" on the week strip); the dark
+     values are also what the widget draws, see lib/daily/presets.ts */
+  --ch-rose: #e5689a;
+  --ch-amber: #f0b429;
+  --ch-teal: #2fbf8f;
+  --ch-violet: #a89df0;
+  --ch-copper: #d68b4a;
+  --ch-lime: #9ccc4a;
 }
 
 :root.light {
@@ -68,6 +77,13 @@
   --sleep-light: #5598e7;
   --sleep-rem: #e87ba4;
   --sleep-awake: #eda100;
+
+  --ch-rose: #c2457a;
+  --ch-amber: #b7791f;
+  --ch-teal: #0f8a63;
+  --ch-violet: #6b5bd6;
+  --ch-copper: #9d641f;
+  --ch-lime: #5f8f1f;
 }
 
 @theme inline {

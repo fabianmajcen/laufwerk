@@ -136,6 +136,50 @@ export interface ScheduleDayRow {
   updatedAt: number;
 }
 
+// ---------- daily challenges (v3) ----------
+// Small things done every day (push-ups, handstand practice, meditation). Same
+// rules as the workout tables: user-authored, so they are in exportAll() and
+// "Clear synced Garmin data" never touches them.
+
+export type ChallengeUnit = "reps" | "min" | "sec" | "times" | "custom";
+
+export interface ChallengeRow {
+  /** the preset slug ("pushups") or a generated id for his own */
+  id: string;
+  name: string;
+  unit: ChallengeUnit;
+  /** only for unit "custom", e.g. "pages" */
+  unitLabel?: string;
+  /** the daily amount, in the unit; at least 1 */
+  target: number;
+  /** palette key, see lib/daily/presets.ts */
+  color: string;
+  /** local "HH:MM" for the reminder notification, null for none */
+  remindAt: string | null;
+  order: number;
+  /** local date it was added: days before it never count as missed */
+  since: string;
+  /** soft delete, so history survives and re-adding a preset revives it */
+  archived?: boolean;
+  updatedAt: number;
+}
+
+export interface ChallengeLogRow {
+  /** `${date}|${challengeId}`: one row per challenge per day */
+  id: string;
+  /** local YYYY-MM-DD */
+  date: string;
+  challengeId: string;
+  /** what was done that day, accumulated, in the challenge's unit */
+  amount: number;
+  /** the target on that day, so editing it later cannot rewrite history */
+  target: number;
+  updatedAt: number;
+  /** where the last write came from: the notification's Done button logs
+   *  natively and the app files it on the next open */
+  source?: "app" | "notification";
+}
+
 class LaufwerkDB extends Dexie {
   activities!: Table<ActivityRow, number>;
   activityData!: Table<ActivityData, number>;
@@ -146,6 +190,8 @@ class LaufwerkDB extends Dexie {
   workoutPlans!: Table<WorkoutPlanRow, string>;
   workoutSessions!: Table<WorkoutSessionRow, string>;
   schedule!: Table<ScheduleDayRow, string>;
+  challenges!: Table<ChallengeRow, string>;
+  challengeLogs!: Table<ChallengeLogRow, string>;
 
   constructor() {
     super("laufwerk");
@@ -165,6 +211,12 @@ class LaufwerkDB extends Dexie {
       workoutPlans: "id, order",
       workoutSessions: "id, date, planId, status, startedAt",
       schedule: "date",
+    });
+    // Additive again, and again a one-way door: an APK from before v3 throws
+    // VersionError against a database this version has opened.
+    this.version(3).stores({
+      challenges: "id, order",
+      challengeLogs: "id, date, challengeId",
     });
   }
 }

@@ -1,22 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
-import { updateWidgetData } from "../../lib/widget";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScreenHeader, Card } from "../components/ScreenHeader";
 import { SubScreen } from "../components/SubScreen";
 import { WeekStrip } from "../components/WeekStrip";
 import { DailyMetricDetail, type DailyMetric } from "../screens/DailyMetricDetail";
+import { DailyCard } from "../daily/DailyCard";
+import { DailyScreen } from "../daily/DailyScreen";
 import { useBackHandler } from "../../lib/backstack";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { ReadinessRing } from "../charts/ReadinessRing";
 import { FactorLadder } from "../components/FactorLadder";
 import { BodyBatteryToday } from "../charts/BodyBatteryToday";
-import {
-  toSleepView,
-  useFabScore,
-  useLatestWellness,
-  useRuns,
-  useTrainingWeek,
-  useWellnessRange,
-} from "../../lib/hooks";
+import { toSleepView, useFabScore, useLatestWellness, useRuns, useWellnessRange } from "../../lib/hooks";
+import { useSettings } from "../../store/settingsStore";
 import { useSync } from "../../store/syncStore";
 import { useUi } from "../../store/uiStore";
 import { syncNow } from "../../lib/sync/engine";
@@ -24,7 +19,7 @@ import { fmtDay, fmtHoursMin, fmtKm, fmtPace, isoDate, parseGarminLocal, speedTo
 import { useTabHome } from "../../lib/tabHome";
 import { FootprintsIcon, HeartIcon, WavesIcon } from "../components/icons";
 
-type View = "main" | DailyMetric;
+type View = "main" | DailyMetric | "daily";
 
 const METRIC_TITLES: Record<DailyMetric, string> = {
   steps: "Steps",
@@ -35,7 +30,9 @@ const METRIC_TITLES: Record<DailyMetric, string> = {
 export function TodayTab({ onOpenSettings }: { onOpenSettings?: () => void }) {
   const { fab } = useFabScore();
   const [view, setView] = useState<View>("main");
-  const week = useTrainingWeek(0);
+  const dailyOn = useSettings((s) => s.features.daily);
+  const dailyFocus = useUi((s) => s.dailyFocus);
+  const dailyRef = useRef<HTMLElement>(null);
 
   useBackHandler(
     view !== "main",
@@ -44,11 +41,26 @@ export function TodayTab({ onOpenSettings }: { onOpenSettings?: () => void }) {
   useTabHome(useCallback(() => setView("main"), []));
   useScrollMemory(`today:${view}`);
 
-  // keep the home-screen widget's snapshot fresh; same week math as the card
+  // A tapped reminder: back to the main view, then bring the challenges into
+  // view. "nearest" moves only as far as needed, so when the card is already
+  // on screen nothing jumps. The delay lets scroll memory restore first.
+  // No cleanup on purpose: consuming the request flips dailyFocus, and a
+  // cleanup would cancel the very scroll scheduled here. A ref that has gone
+  // away by then makes it a no-op.
   useEffect(() => {
-    if (!fab || fab.score == null || !week) return;
-    updateWidgetData(fab, week);
-  }, [fab, week]);
+    if (!dailyFocus) return;
+    useUi.getState().consumeDailyFocus();
+    setView("main");
+    setTimeout(() => dailyRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 200);
+  }, [dailyFocus]);
+
+  if (view === "daily") {
+    return (
+      <SubScreen title="Daily challenges" onBack={() => setView("main")}>
+        <DailyScreen />
+      </SubScreen>
+    );
+  }
 
   if (view !== "main") {
     return (
@@ -84,6 +96,7 @@ export function TodayTab({ onOpenSettings }: { onOpenSettings?: () => void }) {
         )}
       </Card>
 
+      {dailyOn && <DailyCard ref={dailyRef} onOpenDetail={() => setView("daily")} />}
       <WeekStrip />
       <BodyBatteryToday />
       <LastNightMini />

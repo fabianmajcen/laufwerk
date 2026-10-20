@@ -9,6 +9,9 @@ import { exportBackup } from "../../lib/export";
 import { APP_VERSION, isUpdaterConfigured } from "../../lib/updater";
 import { db } from "../../lib/db/schema";
 import { importWorkouts } from "../../lib/db/workouts";
+import { useChallenges } from "../../lib/hooks";
+import { openReminderSettings, remindersAvailable, sendTestReminder } from "../../lib/reminders";
+import { remindersBlocked, useReminderStatus } from "../../lib/reminderStatus";
 
 export function Settings({ onBack }: { onBack: () => void }) {
   const [importing, setImporting] = useState(false);
@@ -67,6 +70,27 @@ export function Settings({ onBack }: { onBack: () => void }) {
         </div>
       </Card>
 
+      <Card kicker="Features" title="What Laufwerk tracks">
+        <SettingToggle
+          label="Daily challenges"
+          note="Push-ups, handstands, anything small you do every day"
+          value={settings.features.daily}
+          onChange={(v) => settings.setFeatures({ daily: v })}
+        />
+        <SettingToggle
+          label="Calisthenics workouts"
+          note="The A/B/C plan, guided sessions and the Train tab"
+          value={settings.features.workouts}
+          onChange={(v) => settings.setFeatures({ workouts: v })}
+        />
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
+          Switching one off only hides it, from the tabs, the week and the widget. Everything you logged stays and
+          comes back when you switch it on again.
+        </p>
+      </Card>
+
+      <RemindersCard />
+
       <Card kicker="Plan" title="Training plan">
         <div className="flex items-center justify-between py-1 text-[14px]">
           <span className="text-ink-2">Runs per week</span>
@@ -89,42 +113,44 @@ export function Settings({ onBack }: { onBack: () => void }) {
         </div>
       </Card>
 
-      <Card kicker="Plan" title="Calisthenics">
-        <div className="flex items-center justify-between py-1 text-[14px]">
-          <span className="text-ink-2">Workouts per week</span>
-          <Stepper
-            value={settings.workouts.workoutsPerWeek}
-            onChange={(v) => settings.setWorkouts({ workoutsPerWeek: v })}
-            min={1}
-            max={7}
+      {settings.features.workouts && (
+        <Card kicker="Plan" title="Calisthenics">
+          <div className="flex items-center justify-between py-1 text-[14px]">
+            <span className="text-ink-2">Workouts per week</span>
+            <Stepper
+              value={settings.workouts.workoutsPerWeek}
+              onChange={(v) => settings.setWorkouts({ workoutsPerWeek: v })}
+              min={1}
+              max={7}
+            />
+          </div>
+          <div className="flex items-center justify-between py-1 text-[14px]">
+            <span className="text-ink-2">Rest days between</span>
+            <Stepper
+              value={settings.workouts.minRestDaysBetweenWorkouts}
+              onChange={(v) => settings.setWorkouts({ minRestDaysBetweenWorkouts: v })}
+              min={0}
+              max={3}
+            />
+          </div>
+          <SettingToggle
+            label="Sound cue when rest ends"
+            note="Uses the media volume"
+            value={settings.workouts.restCueSound}
+            onChange={(v) => settings.setWorkouts({ restCueSound: v })}
           />
-        </div>
-        <div className="flex items-center justify-between py-1 text-[14px]">
-          <span className="text-ink-2">Rest days between</span>
-          <Stepper
-            value={settings.workouts.minRestDaysBetweenWorkouts}
-            onChange={(v) => settings.setWorkouts({ minRestDaysBetweenWorkouts: v })}
-            min={0}
-            max={3}
+          <SettingToggle
+            label="Vibrate when rest ends"
+            value={settings.workouts.restCueVibrate}
+            onChange={(v) => settings.setWorkouts({ restCueVibrate: v })}
           />
-        </div>
-        <SettingToggle
-          label="Sound cue when rest ends"
-          note="Uses the media volume"
-          value={settings.workouts.restCueSound}
-          onChange={(v) => settings.setWorkouts({ restCueSound: v })}
-        />
-        <SettingToggle
-          label="Vibrate when rest ends"
-          value={settings.workouts.restCueVibrate}
-          onChange={(v) => settings.setWorkouts({ restCueVibrate: v })}
-        />
-        <SettingToggle
-          label="Keep screen on during a session"
-          value={settings.workouts.keepAwake}
-          onChange={(v) => settings.setWorkouts({ keepAwake: v })}
-        />
-      </Card>
+          <SettingToggle
+            label="Keep screen on during a session"
+            value={settings.workouts.keepAwake}
+            onChange={(v) => settings.setWorkouts({ keepAwake: v })}
+          />
+        </Card>
+      )}
 
       <UpdateCard />
 
@@ -157,7 +183,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
           onClick={() => setImporting((v) => !v)}
           className="mt-2 w-full rounded-lg bg-page py-2 text-[13px] text-ink-2"
         >
-          Restore workouts from a backup
+          Restore workouts and challenges from a backup
         </button>
         {importing && (
           <div className="mt-2">
@@ -174,7 +200,9 @@ export function Settings({ onBack }: { onBack: () => void }) {
                   const n = await importWorkouts(importText);
                   setImportText("");
                   setImporting(false);
-                  alert(`Restored ${n.plans} plans, ${n.sessions} sessions and ${n.schedule} scheduled days.`);
+                  alert(
+                    `Restored ${n.plans} plans, ${n.sessions} sessions, ${n.schedule} scheduled days, ${n.challenges} challenges and ${n.challengeLogs} challenge days.`,
+                  );
                 } catch (e) {
                   alert(`Restore failed: ${e instanceof Error ? e.message : e}`);
                 }
@@ -184,7 +212,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
               Restore
             </button>
             <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
-              Merges by id, so nothing newer gets deleted. Only workout plans, sessions and the schedule are read:
+              Merges by id, so nothing newer gets deleted. Only workouts, the schedule and daily challenges are read:
               Garmin data is left alone because it re-syncs on its own.
             </p>
           </div>
@@ -200,11 +228,104 @@ export function Settings({ onBack }: { onBack: () => void }) {
         </button>
         <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
           Laufwerk talks directly to Garmin's (unofficial) Connect API from this phone and keeps everything in a
-          local cache. Nothing leaves the device. Workout plans and sessions are yours alone: they never came from
-          Garmin, so the JSON export is their only backup. {sync.lastSyncAt ? `Last sync ${new Date(sync.lastSyncAt).toLocaleString("en-GB")}.` : ""}
+          local cache. Nothing leaves the device. Workouts and daily challenges are yours alone: they never came
+          from Garmin, so the JSON export is their only backup. {sync.lastSyncAt ? `Last sync ${new Date(sync.lastSyncAt).toLocaleString("en-GB")}.` : ""}
         </p>
       </Card>
     </div>
+  );
+}
+
+function RemindersCard() {
+  const settings = useSettings();
+  const challenges = useChallenges();
+  const { status, fix } = useReminderStatus();
+  const [testState, setTestState] = useState<"idle" | "sent" | "error">("idle");
+  const timed = settings.features.daily ? (challenges ?? []).filter((c) => c.remindAt) : [];
+
+  if (!remindersAvailable) {
+    return (
+      <Card kicker="Notifications" title="Reminders">
+        <p className="text-[12px] text-ink-3">Reminders are scheduled by the phone app, so they only exist there.</p>
+      </Card>
+    );
+  }
+
+  const blocked = remindersBlocked(status);
+  const canAsk = status?.permission === "prompt" || status?.permission === "prompt-with-rationale";
+
+  return (
+    <Card kicker="Notifications" title="Reminders">
+      <div className="mb-1 flex items-center justify-between gap-3 py-1">
+        <span className="min-w-0 text-[14px] text-ink-2">
+          {status == null ? "Checking…" : blocked ? (canAsk ? "Not allowed yet" : "Blocked in system settings") : "Allowed"}
+        </span>
+        {blocked && (
+          <button
+            onClick={() => void fix()}
+            className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-white"
+          >
+            {canAsk ? "Allow" : "Open settings"}
+          </button>
+        )}
+        {status && !blocked && <span className="text-[14px] text-status-good">✓</span>}
+      </div>
+
+      {settings.features.daily && (
+        <p className="mb-2 text-[12px] leading-relaxed text-ink-3">
+          {timed.length
+            ? `Daily challenges: ${timed.map((c) => `${c.name} at ${c.remindAt}`).join(", ")}. Change the time on the challenge itself.`
+            : "No daily challenge has a reminder yet. Set a time on any challenge."}
+        </p>
+      )}
+
+      <SettingToggle
+        label={settings.features.workouts ? "Planned run or workout" : "Planned run"}
+        note="A heads-up on the days your week has one planned"
+        value={settings.reminders.planned}
+        onChange={(v) => {
+          settings.setReminders({ planned: v });
+          if (v) void fix();
+        }}
+      />
+      {settings.reminders.planned && (
+        <div className="flex items-center justify-between py-1 text-[14px]">
+          <span className="text-ink-2">At</span>
+          <input
+            type="time"
+            value={settings.reminders.plannedAt}
+            onChange={(e) => e.target.value && settings.setReminders({ plannedAt: e.target.value })}
+            className="tnum h-9 w-[96px] rounded-lg bg-page px-2 text-center text-[15px] font-semibold text-ink"
+          />
+        </div>
+      )}
+
+      <button
+        onClick={async () => {
+          const s = blocked ? await fix() : status;
+          if (s && remindersBlocked(s)) return;
+          try {
+            await sendTestReminder();
+            setTestState("sent");
+          } catch {
+            setTestState("error");
+          }
+        }}
+        className="mt-2 w-full rounded-lg bg-page py-2 text-[13px] text-ink-2"
+      >
+        Send a test notification
+      </button>
+      {testState === "sent" && <p className="mt-1.5 text-[12px] text-ink-3">Sent. It should be in your notifications now.</p>}
+      {testState === "error" && <p className="mt-1.5 text-[12px] text-status-warn">Could not post it.</p>}
+      {status && !blocked && !status.exact && (
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
+          Exact alarms are off for Laufwerk, so a reminder can arrive a few minutes late.{" "}
+          <button onClick={() => void openReminderSettings("exact")} className="text-accent">
+            Allow exact timing
+          </button>
+        </p>
+      )}
+    </Card>
   );
 }
 

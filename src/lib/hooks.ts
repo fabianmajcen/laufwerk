@@ -1,6 +1,9 @@
 // Dexie-backed data hooks — the only way UI components read data.
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type ActivityRow, type WorkoutPlanRow, type WorkoutSessionRow } from "./db/schema";
+import { db, type ActivityRow, type ChallengeRow, type WorkoutPlanRow, type WorkoutSessionRow } from "./db/schema";
+import { getChallengeLogs, getChallenges } from "./db/daily";
+import { deriveDaily, type DailyView } from "./derive/daily";
+import { useToday } from "./timer";
 import { getActivityData, getAllRuns, getRuns, getWellnessRange } from "./db/repo";
 import {
   assignScheduledWorkouts,
@@ -56,25 +59,29 @@ export function useNextPlanInRotation(): WorkoutPlanRow | undefined {
   return useLiveQuery(nextPlanInRotation, []);
 }
 
-/** Runs, workouts and the schedule for one week: the single source for the
- *  Today card, the widget snapshot and (later) the week planner. */
+/** Runs, workouts, daily challenges and the schedule for one week: the single
+ *  source for the week strip and the widget snapshot. */
 export function useTrainingWeek(weeksBack = 0): TrainingWeek | undefined {
   // select primitives, never a fresh object: zustand compares selector results
   // by identity, so returning a new object here re-renders forever
   const runsPerWeek = useSettings((s) => s.plan.runsPerWeek);
   const workoutsPerWeek = useSettings((s) => s.workouts.workoutsPerWeek);
   const minWorkoutsPerWeek = useSettings((s) => s.workouts.minWorkoutsPerWeek);
+  // re-derive at midnight and on resume, or "today" stays yesterday
+  const today = useToday();
   return useLiveQuery(async () => {
     const { start, end } = weekRange(weeksBack);
     const from = isoDate(start);
     const to = isoDate(new Date(end.getTime() - 86400000));
-    const [runs, sessions, schedule, assigned] = await Promise.all([
+    const [runs, sessions, schedule, assigned, challenges, challengeLogs] = await Promise.all([
       getRuns(),
       getWorkoutSessions(from, to),
       getScheduleRange(from, to),
       // assigned globally from today forward, so letters stay in sequence
       // across week boundaries rather than restarting each week
       assignScheduledWorkouts(),
+      getChallenges(),
+      getChallengeLogs(from, to),
     ]);
     return buildTrainingWeek({
       weeksBack,
@@ -82,9 +89,27 @@ export function useTrainingWeek(weeksBack = 0): TrainingWeek | undefined {
       sessions,
       schedule,
       assigned,
+      challenges,
+      challengeLogs,
       goals: { runsPerWeek, workoutsPerWeek, minWorkoutsPerWeek },
     });
-  }, [weeksBack, runsPerWeek, workoutsPerWeek, minWorkoutsPerWeek]);
+  }, [weeksBack, runsPerWeek, workoutsPerWeek, minWorkoutsPerWeek, today]);
+}
+
+// ---------- daily challenges ----------
+
+/** Today's challenges with streaks. All logs are read, not a window: a streak
+ *  or a best run can reach back arbitrarily far, and it is a few rows a day. */
+export function useDaily(): DailyView | undefined {
+  const today = useToday();
+  return useLiveQuery(async () => {
+    const [challenges, logs] = await Promise.all([getChallenges(), getChallengeLogs()]);
+    return deriveDaily(challenges, logs, today);
+  }, [today]);
+}
+
+export function useChallenges(): ChallengeRow[] | undefined {
+  return useLiveQuery(getChallenges, []);
 }
 
 /** Counted sessions over the last `days`, oldest first. */

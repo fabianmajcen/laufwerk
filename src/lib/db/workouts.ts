@@ -3,10 +3,18 @@
 //
 // The live session is a workoutSessions row with status "active" — no separate
 // draft store — so a force-kill resumes from whatever was last written.
-import { db, type ScheduleDayRow, type ScheduleSlot, type WorkoutPlanRow, type WorkoutSessionRow } from "./schema";
+import {
+  db,
+  type ChallengeLogRow,
+  type ChallengeRow,
+  type ScheduleDayRow,
+  type ScheduleSlot,
+  type WorkoutPlanRow,
+  type WorkoutSessionRow,
+} from "./schema";
 import { PLAN_SEED, PLAN_SEED_VERSION } from "../workouts/planSeed";
 import { mainExercises, countsTowardWeek } from "../derive/workout";
-import { isoDate } from "../format";
+import { addDays, isoDate } from "../format";
 
 // ---------- plans ----------
 
@@ -150,11 +158,15 @@ export async function reapStaleWorkoutSessions(): Promise<WorkoutSessionRow | un
  *  give back: everything else re-syncs, so exporting without an import path
  *  meant the backup was not actually a backup. Merges by primary key rather
  *  than replacing, so importing an older file cannot delete newer sessions. */
-export async function importWorkouts(json: string): Promise<{ plans: number; sessions: number; schedule: number }> {
+export async function importWorkouts(
+  json: string,
+): Promise<{ plans: number; sessions: number; schedule: number; challenges: number; challengeLogs: number }> {
   const parsed = JSON.parse(json) as {
     workoutPlans?: WorkoutPlanRow[];
     workoutSessions?: WorkoutSessionRow[];
     schedule?: ScheduleDayRow[];
+    challenges?: ChallengeRow[];
+    challengeLogs?: ChallengeLogRow[];
   };
   const plans = Array.isArray(parsed.workoutPlans) ? parsed.workoutPlans.filter((p) => p && typeof p.id === "string") : [];
   const sessions = Array.isArray(parsed.workoutSessions)
@@ -163,9 +175,16 @@ export async function importWorkouts(json: string): Promise<{ plans: number; ses
   const schedule = Array.isArray(parsed.schedule)
     ? parsed.schedule.filter((d) => d && typeof d.date === "string" && Array.isArray(d.slots))
     : [];
+  // daily challenges are just as unrecoverable as workouts, so they ride along
+  const challenges = Array.isArray(parsed.challenges)
+    ? parsed.challenges.filter((c) => c && typeof c.id === "string" && typeof c.name === "string")
+    : [];
+  const challengeLogs = Array.isArray(parsed.challengeLogs)
+    ? parsed.challengeLogs.filter((l) => l && typeof l.id === "string" && typeof l.date === "string")
+    : [];
 
-  if (!plans.length && !sessions.length && !schedule.length) {
-    throw new Error("No workout data found in that file.");
+  if (!plans.length && !sessions.length && !schedule.length && !challenges.length && !challengeLogs.length) {
+    throw new Error("No workout or challenge data found in that file.");
   }
   // never bring back a half-finished session as if it were live
   const cleaned = sessions.map((s) => (s.status === "active" ? { ...s, status: "abandoned" as const } : s));
@@ -173,7 +192,15 @@ export async function importWorkouts(json: string): Promise<{ plans: number; ses
   if (plans.length) await db.workoutPlans.bulkPut(plans);
   if (cleaned.length) await db.workoutSessions.bulkPut(cleaned);
   if (schedule.length) await db.schedule.bulkPut(schedule);
-  return { plans: plans.length, sessions: cleaned.length, schedule: schedule.length };
+  if (challenges.length) await db.challenges.bulkPut(challenges);
+  if (challengeLogs.length) await db.challengeLogs.bulkPut(challengeLogs);
+  return {
+    plans: plans.length,
+    sessions: cleaned.length,
+    schedule: schedule.length,
+    challenges: challenges.length,
+    challengeLogs: challengeLogs.length,
+  };
 }
 
 // ---------- schedule ----------
@@ -250,6 +277,37 @@ export async function assignScheduledWorkouts(now = new Date()): Promise<Map<str
       out.set(`${day.date}#${index}`, plans[i % plans.length].id);
       i++;
     });
+  }
+  return out;
+}
+
+/** Planned runs (and workouts, if wanted) from today on, for the morning
+ *  reminder: date -> "run" | "workout" | "run+workout". Today's entry drops
+ *  whatever is already done; later days cannot be done yet. */
+export async function getUpcomingPlanned(
+  today: string,
+  includeWorkouts: boolean,
+  days = 21,
+): Promise<Record<string, string>> {
+  const until = addDays(today, days);
+  const [schedule, runs, sessions] = await Promise.all([
+    getScheduleRange(today, until),
+    db.activities.where("startTimeLocal").aboveOrEqual(today).toArray(),
+    getWorkoutSessions(today, today),
+  ]);
+  const ranToday = runs.some(
+    (r) => r.typeKey.toLowerCase().includes("run") && r.startTimeLocal.slice(0, 10) === today,
+  );
+  const out: Record<string, string> = {};
+  for (const day of schedule) {
+    let run = day.slots.some((s) => s.kind === "run");
+    let workout = includeWorkouts && day.slots.some((s) => s.kind === "workout");
+    if (day.date === today) {
+      if (ranToday) run = false;
+      if (sessions.length) workout = false;
+    }
+    const kinds = [run && "run", workout && "workout"].filter(Boolean);
+    if (kinds.length) out[day.date] = kinds.join("+");
   }
   return out;
 }

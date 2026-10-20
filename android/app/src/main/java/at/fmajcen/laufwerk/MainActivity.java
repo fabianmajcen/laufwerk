@@ -20,6 +20,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // in-app plugins must be registered BEFORE super.onCreate, which builds
+        // the bridge with whatever is registered at that moment
+        registerPlugin(RemindersPlugin.class);
         super.onCreate(savedInstanceState);
         // targetSdk 36 means Android lays us out edge to edge, behind the status
         // and navigation bars, and this WebView reports env(safe-area-inset-*)
@@ -56,9 +59,12 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() == null) return;
         final WebView web = getBridge().getWebView();
         if (web == null) return;
+        // documentElement is null while the page is still loading, which is
+        // common when the process already existed (a reminder alarm or the
+        // widget started it): skip quietly, onResume publishes again
         final String js = String.format(
                 Locale.US,
-                "(function(){var s=document.documentElement.style;"
+                "(function(){var e=document.documentElement;if(!e)return;var s=e.style;"
                         + "s.setProperty('--safe-top','%.1fpx');"
                         + "s.setProperty('--safe-bottom','%.1fpx');})()",
                 topDp,

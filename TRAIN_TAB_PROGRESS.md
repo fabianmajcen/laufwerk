@@ -91,7 +91,13 @@ without re-deriving anything.
 - Day B's handstand "or" variant as a two-way toggle on that step
 - A "suggest this week" bulk button (`ScheduleSlot.source: "suggested"` already exists)
 - Notifications: morning readiness verdict + run/workout reminders (the original
-  someday-item, needs a native alarm or WorkManager since there is no background sync)
+  someday-item, needs a native alarm or WorkManager since there is no background sync).
+  **Done for daily challenges and planned runs/workouts in v0.2.55, see
+  DAILY_PROGRESS.md.** The readiness verdict in a notification is still open: it
+  needs a sync, and there is no background sync.
+
+**Since v0.2.55 the whole Train tab is optional** (Settings, Features). See
+DAILY_PROGRESS.md for daily challenges, reminders and the widget changes.
 
 ## Gotchas hit during implementation
 
