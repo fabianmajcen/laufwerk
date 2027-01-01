@@ -6,6 +6,7 @@ import { bootstrapFromJson, clearTokens } from "../../lib/garmin/auth";
 import { getDisplayName } from "../../lib/garmin/client";
 import { abortSync, syncNow } from "../../lib/sync/engine";
 import { BackupCard } from "../components/BackupCard";
+import { WallCard } from "../components/WallCard";
 import { backupNow, backupsAvailable } from "../../lib/backup";
 import { clearGarminData } from "../../lib/db/repo";
 import { APP_VERSION, isUpdaterConfigured } from "../../lib/updater";
@@ -151,6 +152,8 @@ export function Settings({ onBack }: { onBack: () => void }) {
       )}
 
       <BackupCard />
+
+      <WallCard />
 
       <UpdateCard />
 

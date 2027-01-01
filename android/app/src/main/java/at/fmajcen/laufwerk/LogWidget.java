@@ -11,7 +11,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -30,6 +32,8 @@ public class LogWidget extends AppWidgetProvider {
     private static final int ROW_MIN_DP = 40;
     private static final int HEADER_DP = 26;
     private static final int PADDING_DP = 12;
+    /** taller than this a button stops looking like one */
+    private static final int BUTTON_MAX_DP = 44;
     /** the tick on a finished ring, as in the app */
     private static final int TICK = Color.parseColor("#14130F");
 
@@ -85,11 +89,12 @@ public class LogWidget extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.log_undo, DailyReminders.undoIntent(ctx));
         }
 
-        for (int i = 0; i < shown; i++) views.addView(R.id.log_rows, row(ctx, rows.get(i)));
+        int buttonDp = Math.min(BUTTON_MAX_DP, shown > 0 ? space / shown - 4 : BUTTON_MAX_DP);
+        for (int i = 0; i < shown; i++) views.addView(R.id.log_rows, row(ctx, rows.get(i), buttonDp));
         mgr.updateAppWidget(widgetId, views);
     }
 
-    private static RemoteViews row(Context ctx, DailyReminders.Row r) {
+    private static RemoteViews row(Context ctx, DailyReminders.Row r, int buttonDp) {
         RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_log_row);
         v.setImageViewBitmap(R.id.log_ring, ring(ctx, r));
         v.setTextViewText(R.id.log_name, r.name);
@@ -100,6 +105,10 @@ public class LogWidget extends AppWidgetProvider {
             boolean on = i < r.steps.length;
             v.setViewVisibility(BUTTONS[i], on ? View.VISIBLE : View.GONE);
             if (!on) continue;
+            // before Android 12 they keep the fixed height from the layout
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                v.setViewLayoutHeight(BUTTONS[i], buttonDp, TypedValue.COMPLEX_UNIT_DIP);
+            }
             v.setInt(BUTTON_BGS[i], "setColorFilter", r.color);
             v.setInt(BUTTON_BGS[i], "setImageAlpha", 76);
             v.setTextViewText(BUTTON_TEXTS[i], "+" + r.steps[i]);

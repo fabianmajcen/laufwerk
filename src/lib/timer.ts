@@ -43,10 +43,15 @@ export function useNow(active: boolean, intervalMs = 250): number {
 export function useDeadlineAlarm(deadline: number | null | undefined, onFire: (deadline: number) => void) {
   useEffect(() => {
     if (deadline == null) return;
+    let id: ReturnType<typeof setTimeout> | undefined;
     const check = () => {
-      if (Date.now() >= deadline) onFire(deadline);
+      clearTimeout(id);
+      const left = deadline - Date.now();
+      if (left <= 0) onFire(deadline);
+      // setTimeout runs on another clock than Date.now(), so it can wake a few
+      // ms early. Without going again the alarm would then never come.
+      else id = setTimeout(check, left);
     };
-    const id = setTimeout(check, Math.max(0, deadline - Date.now()));
     document.addEventListener("visibilitychange", check);
     let sub: Promise<{ remove: () => void }> | null = null;
     if (Capacitor.isNativePlatform()) sub = CapApp.addListener("appStateChange", check);

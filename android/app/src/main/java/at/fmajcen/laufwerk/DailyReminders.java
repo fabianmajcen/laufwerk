@@ -82,6 +82,7 @@ final class DailyReminders {
 
     private static final String CHANNEL_DAILY = "daily_challenges";
     private static final String CHANNEL_WEEK = "week_summary";
+    static final String CHANNEL_TIMER = "goal_timer";
     /** was for planned runs, which are a line in the morning reminder now */
     private static final String OLD_CHANNEL_PLANNED = "planned_sessions";
     private static final String MORNING = "morning";
@@ -573,6 +574,11 @@ final class DailyReminders {
                 CHANNEL_WEEK, "Sunday summary", NotificationManager.IMPORTANCE_DEFAULT);
         week.setDescription("What you did this week");
         nm.createNotificationChannel(week);
+        // LOW: there to look at, never a sound
+        NotificationChannel timer = new NotificationChannel(
+                CHANNEL_TIMER, "Running timer", NotificationManager.IMPORTANCE_LOW);
+        timer.setDescription("Counts down while you meditate");
+        nm.createNotificationChannel(timer);
         nm.deleteNotificationChannel(OLD_CHANNEL_PLANNED);
     }
 
@@ -585,7 +591,7 @@ final class DailyReminders {
         return NotificationManagerCompat.from(ctx).areNotificationsEnabled();
     }
 
-    private static void post(Context ctx, int id, Notification n) {
+    static void post(Context ctx, int id, Notification n) {
         ensureChannels(ctx);
         if (!canPost(ctx)) return;
         try {
@@ -916,6 +922,16 @@ final class DailyReminders {
         int[] out = new int[n];
         for (int i = 0; i < n; i++) out[i] = a.optInt(i);
         return out;
+    }
+
+    static String nameOf(Context ctx, String id) {
+        JSONObject ch = findChallenge(readObject(prefs(ctx), KEY_CONFIG), id);
+        return ch != null ? ch.optString("name", "Timer") : "Timer";
+    }
+
+    static int colorOf(Context ctx, String id) {
+        JSONObject ch = findChallenge(readObject(prefs(ctx), KEY_CONFIG), id);
+        return ch != null ? colorOf(ch) : ACCENT;
     }
 
     private static int colorOf(JSONObject ch) {

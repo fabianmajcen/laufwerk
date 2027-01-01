@@ -130,7 +130,12 @@ His split: goals filled bit by bit through the day (reps), and small ones done i
 - **The end is native** (`GoalTimer.java`): one `setAlarmClock` alarm plays `public/gong.wav` from
   the APK assets at the **alarm** volume and logs the minutes, app or no app. Web and native log
   the same uid, so it counts once. Alarm symbol in the status bar while it runs.
-- The gong plays inside the broadcast, which Android ends after 10 s: keep the file under 9 s.
+- The gong plays inside the broadcast, which Android ends after 10 s: keep the file under 4 s
+  (`GONG_LIMIT_MS`). He wants it short, one "boing" (1.8 s since v0.2.57).
+- While it runs, a silent notification counts down (id 996, Android's own chronometer).
+- **Found on his phone**: the strip stayed at 0:00 after the end. `setTimeout` can wake a few ms
+  before `Date.now()` reaches the deadline; `useDeadlineAlarm` now goes again instead of giving up.
+  To reproduce: set the clock back while it runs.
   It is synthesised by `scripts/make-gong.mjs`.
 
 Tested on the emulator: screen locked (gong 0.1 s after the end), app killed with the screen

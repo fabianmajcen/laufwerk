@@ -46,3 +46,8 @@ google-services.json
 .claude/settings.local.json
 .claude/worktrees/
 CLAUDE.local.md
+
+# wall tablet page and firebase tooling
+dist-tablet
+.firebase/
+*-debug.log

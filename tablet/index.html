@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Laufwerk wall</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#000000" />
+    <style>
+      html, body { margin: 0; padding: 0; background: #000; height: 100%; overflow: hidden }
+      canvas { display: block; position: absolute; left: 0; top: 0 }
+      form { position: absolute; inset: 0; margin: auto; width: 340px; height: 300px; display: none; color: #fff; font: 400 20px Roboto, Helvetica, Arial, sans-serif }
+      form h1 { font-size: 34px; font-weight: 500; margin: 0 0 22px }
+      form input, form button { box-sizing: border-box; width: 100%; height: 60px; margin: 0 0 14px; padding: 0 18px; border: 0; border-radius: 14px; font: inherit }
+      form input { background: #1b1b19; color: #fff }
+      form button { background: #fff; color: #000; font-weight: 500 }
+      form p { color: #f57f58; margin: 0; font-size: 18px }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <form id="login">
+      <h1>Laufwerk wall</h1>
+      <input id="email" type="email" autocomplete="username" aria-label="Address of the tablet login" />
+      <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password of the tablet login" />
+      <button>Sign in</button>
+      <p id="wrong"></p>
+    </form>
+    <script type="module" src="./wall.js"></script>
+  </body>
+</html>

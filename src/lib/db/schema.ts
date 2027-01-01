@@ -185,8 +185,8 @@ export interface ChallengePart {
   n: number;
   at: number;
   /** "timer": a goal timer ran to its end, or was ended early and counted;
-   *  "workout": reps of a set in a guided session */
-  src: "app" | "notification" | "widget" | "timer" | "workout";
+   *  "workout": reps of a set in a guided session; "tablet": tapped on the wall */
+  src: "app" | "notification" | "widget" | "timer" | "workout" | "tablet";
 }
 
 export interface ChallengeLogRow {
@@ -203,7 +203,7 @@ export interface ChallengeLogRow {
   updatedAt: number;
   /** where the last write came from: the notification's Done button logs
    *  natively and the app files it on the next open */
-  source?: "app" | "notification" | "widget" | "timer" | "workout";
+  source?: "app" | "notification" | "widget" | "timer" | "workout" | "tablet";
   /** the taps behind `amount`; absent on days logged before v0.2.56 */
   parts?: ChallengePart[];
 }

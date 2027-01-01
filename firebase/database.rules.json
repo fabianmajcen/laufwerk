@@ -1,0 +1,40 @@
+{
+  "rules": {
+    // Only the two devices, each with its own login: phone yGG7..., tablet EqSY...
+    // Everything not named here is closed.
+    "wall": {
+      ".read": "auth != null && (auth.uid === 'yGG7r9lVfuUiP80ym06XBtKAPnr2' || auth.uid === 'EqSY742oWFUXrh4g03BZ8l8WdHs2')",
+
+      // what the phone decides and the wall only shows
+      "goals": { ".write": "auth != null && auth.uid === 'yGG7r9lVfuUiP80ym06XBtKAPnr2'" },
+      "targets": { ".write": "auth != null && auth.uid === 'yGG7r9lVfuUiP80ym06XBtKAPnr2'" },
+      "plans": { ".write": "auth != null && auth.uid === 'yGG7r9lVfuUiP80ym06XBtKAPnr2'" },
+      "meta": { ".write": "auth != null && auth.uid === 'yGG7r9lVfuUiP80ym06XBtKAPnr2'" },
+
+      // one entry per tap, from either side: added once, never changed or deleted
+      "taps": {
+        "$date": {
+          ".validate": "$date.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/)",
+          "$goal": {
+            "$uid": {
+              ".write": "auth != null && !data.exists() && newData.exists() && (auth.uid === 'yGG7r9lVfuUiP80ym06XBtKAPnr2' || auth.uid === 'EqSY742oWFUXrh4g03BZ8l8WdHs2')",
+              ".validate": "newData.hasChildren(['n', 'at', 'src'])",
+              "n": { ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000" },
+              "at": { ".validate": "newData.isNumber()" },
+              "src": { ".validate": "newData.isString() && newData.val().length <= 20" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      },
+
+      // a workout finished on the wall, for the phone to take over
+      "sessions": {
+        "$id": {
+          ".write": "auth != null && !data.exists() && newData.exists() && auth.uid === 'EqSY742oWFUXrh4g03BZ8l8WdHs2'",
+          ".validate": "$id.matches(/^[0-9]{13}$/) && newData.hasChildren(['date', 'planId', 'startedAt', 'endedAt', 'status'])"
+        }
+      }
+    }
+  }
+}

@@ -2,16 +2,44 @@
 
 State on 2027-01-01. An old Samsung tablet in a printed frame on the wall, in the room that is
 both office and home gym. It shows the daily goals and the year, takes + taps, and runs
-workouts. So far there is a **design prototype with made-up numbers**
-(`tablet/wall-screen.html`); nothing is connected to the app yet.
+workouts. **Built and online since 2027-01-01**: https://laufwerk-wall.web.app, connected to the
+phone app through Firebase. Not yet seen on the tablet itself.
+
+## What exists now
+
+| Part | Where |
+|---|---|
+| Tablet page | `tablet/index.html`, `wall.js` (one canvas), `store.ts` (data, offline queue) |
+| Shared by both sides | `src/lib/wall/shared.ts` (data shape), `client.ts` (connection) |
+| Phone side | `src/lib/wall/sync.ts`, Settings card "Wall tablet"; loaded only when connected |
+| Access rules | `firebase/database.rules.json`: two user ids, taps and sessions add-only |
+| Put page and rules online | `npx vite build -c tablet/vite.config.ts`, then `npx firebase-tools deploy --only database,hosting` (asks for his yes first) |
+
+- **Union by uid, both ways**: each side copies what the other lacks. Nothing is ever changed or
+  deleted in the database, so it is also a second backup: an empty phone that connects gets its
+  goals and the year's days back.
+- The tablet keeps a local copy and an outbox: taps count at once, survive a restart offline, and
+  sending one twice is refused by the rules and counts once.
+- **Workouts** come from the phone's plans. Reps start at last time's number and are corrected in
+  the rest; they go to the goal of the same name as taps, and the finished session goes to the phone's
+  history (`wall/sessions`), which does not count the reps again. A restart goes on mid-workout.
+  There is no handing over of a running session between the two.
+- **Names** of goals show only while the + buttons are open (Claude's proposal, he has not objected).
+  Otherwise colours and units. Totals: reps goals, km, minutes; once-a-day goals have a ring only.
+- The picture wanders a few pixels and dims from 23 to 6; the screen is kept on by the page itself;
+  the page looks for a new version of itself every half hour.
+
+### Testing it locally
+
+`npx firebase-tools@15 emulators:start --only auth,database --project demo-laufwerk` (version 16 wants
+Java 25, this PC has 21), the phone with `vite --mode mock` on a spare port, the tablet with
+`npx vite -c tablet/vite.config.ts --port 5197`. In both pages `localStorage["wall-emulator"] = "1"`
+before signing in. Never test against the real project: its entries cannot be deleted from here.
 
 ## Order of work
 
-1. **Finish the + buttons** (DAILY_PROGRESS.md, section 2027-01-01): compile, emulator, phone,
-   then commit and release when he says so. The tablet builds on them.
-2. **Sync, phone side**: Firebase project, sending entries, a Settings card with on/off and state.
-3. **Tablet page, daily goals**: real data in the prototype's design, + buttons, offline queue.
-4. **Tablet page, workouts**: start, run and finish a session from the wall.
+1. Done: + buttons, sync, tablet page with daily goals and workouts.
+2. Look at it on the real tablet: Chrome 106, sound, touch sizes, upright, how it behaves for days.
 
 ## Decided by him
 
@@ -23,8 +51,8 @@ workouts. So far there is a **design prototype with made-up numbers**
 - Layout **Grid**. Year strip: weekly **Skyline** or **Terrain**. Colours: **Sunset** and
   **Aurora**. Both of each stay for now, switchable by touch.
 - The number of goals changes over time: starts at 2 or 3, later 4 to 6.
-- Totals he named: push-ups, pull-ups, km run, minutes meditated, minutes stretched. The final
-  list is open.
+- **Year totals (decided 2027-01-01)**: push-ups, pull-ups, km run, minutes meditated. Handstand
+  practice is a goal in the app and has a ring, but no total.
 - + buttons on the tablet, and workouts from the tablet.
 - The place on the wall is open, so both wide and upright must work. He is trying upright.
 
@@ -94,7 +122,6 @@ version ran on the tablet itself; the upright one and the workout mode have not 
 
 ## Open questions for him
 
-- Which 2 or 3 goals to start with, and which year totals?
 - Is the 5 s lead-in long enough, are the beeps loud enough, is it readable from the training spot?
 - Where does it hang, and wide or upright?
 

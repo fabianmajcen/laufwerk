@@ -85,6 +85,9 @@ async function writeAmount(
     if (next === before) return;
     // a day logged before parts existed: what it held becomes its first part
     const parts: ChallengePart[] = prev ? partsOf(prev) : [];
+    // measured from what the taps add up to, which two devices undoing the same
+    // thing can push below the zero that is shown
+    const sum = parts.reduce((s, p) => s + p.n, 0);
     await db.challengeLogs.put({
       id,
       date,
@@ -93,7 +96,38 @@ async function writeAmount(
       target,
       updatedAt: Date.now(),
       source,
-      parts: [...parts, { u: uid, n: next - before, at, src: source }],
+      parts: [...parts, { u: uid, n: next - sum, at, src: source }],
+    });
+  });
+}
+
+/** Taps from the wall tablet, into the day they belong to. Ones that are already
+ *  here are skipped; a goal this phone does not know is left alone. */
+export async function mergeDay(
+  challengeId: string,
+  date: string,
+  incoming: ChallengePart[],
+  target: number | undefined,
+): Promise<void> {
+  const c = await db.challenges.get(challengeId);
+  if (!c) return;
+  const id = logId(date, challengeId);
+  await db.transaction("rw", db.challengeLogs, async () => {
+    const prev = await db.challengeLogs.get(id);
+    const mine = prev ? partsOf(prev) : [];
+    const have = new Set(mine.map((p) => p.u));
+    const fresh = incoming.filter((p) => !have.has(p.u));
+    if (!fresh.length) return;
+    const parts = [...mine, ...fresh].sort((a, b) => a.at - b.at);
+    await db.challengeLogs.put({
+      id,
+      date,
+      challengeId,
+      amount: Math.max(0, parts.reduce((s, p) => s + p.n, 0)),
+      target: prev?.target ?? target ?? c.target,
+      updatedAt: Date.now(),
+      source: "tablet",
+      parts,
     });
   });
 }

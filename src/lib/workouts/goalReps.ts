@@ -3,12 +3,11 @@
 // or calls "Pullups" works without any setup.
 import type { ChallengeRow, PlanExercise } from "../db/schema";
 import { addToChallenge, getChallenges } from "../db/daily";
-
-const plain = (s: string) => s.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z]/g, "");
+import { plainName } from "../wall/shared";
 
 export function goalFor(ex: Pick<PlanExercise, "name" | "kind">, goals: ChallengeRow[]): ChallengeRow | undefined {
   if (ex.kind !== "reps") return undefined;
-  return goals.find((g) => g.unit === "reps" && plain(g.name) === plain(ex.name));
+  return goals.find((g) => g.unit === "reps" && plainName(g.name) === plainName(ex.name));
 }
 
 // one after the other: an undo that overtook its set would be clamped at zero

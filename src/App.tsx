@@ -25,6 +25,7 @@ import { isMockMode } from "./dev/mockSync";
 import { isSyncRunning, syncNow } from "./lib/sync/engine";
 import { popBack, useBackHandler } from "./lib/backstack";
 import { startBackups } from "./lib/backup";
+import { startWall } from "./store/wallStore";
 import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 
@@ -74,6 +75,7 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => startBackups(), []);
+  useEffect(() => startWall(), []);
 
   // restore auth state on boot; in browser dev (non-mock) auto-bootstrap from
   // the PC token cache via the dev-only /dev-tokens endpoint
