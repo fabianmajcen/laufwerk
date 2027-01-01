@@ -1,8 +1,7 @@
 /* The wall screen: one canvas, drawn from store.ts. Came out of wall-screen.html, the
    design prototype with made-up numbers, and keeps its compact style.
    First tap: fullscreen. Then: date and rings = + buttons, year strip = skyline /
-   terrain, calendar = Sunset / Aurora. Goal names show only while the + buttons are
-   open, so a visitor sees colours and numbers. */
+   terrain, calendar = Sunset / Aurora. */
 import * as store from "./store";
 import { TABLET_EMAIL } from "../src/lib/wall/shared";
 
@@ -41,16 +40,17 @@ function ring(a,b,r,w,c){var p=TODAY[c];x.globalAlpha=0.26;arc(a,b,r,w,0,T,P[c])
 
 
 /* push-ups, pull-ups, km run, minutes: counted goals, then km, then time. Once-a-day
-   goals have a ring but no total. A colour and a unit, no name. */
+   goals have a ring but no total. Written out: he decided names may show. */
+function minutes(name){return /^meditat/i.test(name)?'Minutes meditated':/^stretch/i.test(name)?'Minutes stretched':'Minutes, '+name;}
 function totals(a,e,y0,step,z,zl){var i,S=[],c,km=store.km();
- for(c=0;c<GOAL.length;c++)if(!GOAL[c].check&&GOAL[c].unit!=='min')S.push([P[c],GOAL[c].word,total(c)]);
- if(km!==null)S.push([INK,'km',km]);
- for(c=0;c<GOAL.length;c++)if(GOAL[c].unit==='min')S.push([P[c],'min',total(c)]);
- if(!S.length)return;S=S.slice(0,5);step=step*5/Math.max(4,S.length);
- for(i=0;i<S.length;i++){x.fillStyle=LINE;x.fillRect(a,y0+i*step,e-a,1.5);disc(a+10,y0+i*step+step*0.57,9,S[i][0]);txt(S[i][1],a+34,y0+i*step+step*0.68,zl,M);txt(fmt(S[i][2]),e,y0+i*step+step*0.72,z,INK,'right','500');}}
+ for(c=0;c<GOAL.length;c++)if(!GOAL[c].check&&GOAL[c].unit!=='min')S.push([P[c],GOAL[c].name,total(c)]);
+ if(km!==null)S.push([INK,'Kilometres run',km]);
+ for(c=0;c<GOAL.length;c++)if(GOAL[c].unit==='min')S.push([P[c],minutes(GOAL[c].name),total(c)]);
+ if(!S.length)return;S=S.slice(0,5);txt(YEAR+' so far',a,y0-15,zl+3,INK,'left','500');step=step*5/Math.max(4,S.length);
+ for(i=0;i<S.length;i++){x.fillStyle=LINE;x.fillRect(a,y0+i*step,e-a,1.5);disc(a+10,y0+i*step+step*0.57,9,S[i][0]);txt(fmt(S[i][2]),e,y0+i*step+step*0.72,z,INK,'right','500');txt(fit(S[i][1],zl,e-a-46-x.measureText(fmt(S[i][2])).width),a+34,y0+i*step+step*0.68,zl,M);}}
 function top(){var c,d,j,z,n=GOAL.length,A=512,B=436,m=mon(),off=(m.before+FIRST)%7,rows=Math.ceil((off+LEN[m.i])/7),cw=(E-A)/7,ch=464/rows,px,py,k,p,s,r=n<5?8:n<6?6.8:5.7,g=r*2.45;
  txt(WD[(N-1+FIRST)%7],L,76,28,M);txt(togo(),B,76,28,INK,'right','500');txt(m.d+' '+LONG[m.i],L-3,146,m.i===8?56:68,INK,'left','500');
- for(c=0;c<n;c++)ring(L+24+c*65.6,206,20.5,7,c);totals(L,B,262,59,44,27);
+ for(c=0;c<n;c++)ring(L+24+c*65.6,206,20.5,7,c);totals(L,B,296,54.5,44,27);
  for(d=0;d<7;d++)txt('MTWTFSS'.charAt(d),A+(d+0.5)*cw,76,26,M,'center','500');
  for(d=1;d<=LEN[m.i];d++){k=m.before+d;px=A+((d-1+off)%7+0.5)*cw;py=96+(Math.floor((d-1+off)/7)+0.5)*ch;
   if(k===N)disc(px,py-13,24,INK);txt(String(d),px,py-2,31,k===N?'#000':k>N?DIM:INK,'center',k===N?'700':'400');if(k>N)continue;z=act(k);
@@ -79,7 +79,7 @@ function topP(){var c,d,j,z,n=GOAL.length,m=mon(),off=(m.before+FIRST)%7,rows=Ma
  for(d=1;d<=LEN[m.i];d++){k=m.before+d;px=L+((d-1+off)%7+0.5)*cw;py=318+(Math.floor((d-1+off)/7)+0.5)*ch;
   if(k===N)disc(px,py-13,24,INK);txt(String(d),px,py-2,31,k===N?'#000':k>N?DIM:INK,'center',k===N?'700':'400');if(k>N)continue;z=act(k);
   for(j=0;j<z.length;j++){c=z[j];p=pr(k,c);s=px+(j-(z.length-1)/2)*g;if(p<1)disc(s,py+27,r,OFF);if(p>0)disc(s,py+27,r*Math.max(0.5,Math.sqrt(p)),P[c]);}}
- if(!open)totals(L,E,752,55,44,29);}
+ if(!open)totals(L,E,794,49.5,44,29);}
 
 /* ---- workout mode: the plans as they are on the phone ---- */
 /* "4 x 20-40s hold", "3 x 5-6 / side", "5 min" -> the numbers to show and to time */
@@ -176,7 +176,7 @@ function draw(){P=PAL[pal].slice(1);sync();var mv=Math.floor(now()/240000);var D
  cv.width=Math.round(w*D0);cv.height=Math.round(H*D0);cv.style.width=w+'px';cv.style.height=H+'px';x.fillStyle='#000';x.fillRect(0,0,cv.width,cv.height);
  x.setTransform(D0*s,0,0,D0*s,D0*((w-DW*s)/2+[0,3,5,3,0,-3,-5,-3][mv%8]),D0*((H-DH*s)/2+[4,2,0,-2,-4,-2,0,2][(mv>>1)%8]));BT=[];if(mode!=='home'){(mode==='pick'?port?pickP:pick:mode==='work'?work:sum)();return;}if(port)topP();else top();if(!GOAL.length)txt(store.status.signedIn?'Waiting for the goals from the phone':'',L,port?600:500,28,M);
  if(open)pad();else{months();marks();[skyline,terrain][view]();}
- if(store.status.signedIn&&(!store.status.online||store.status.error))txt(store.status.error?'Not saving: '+store.status.error:'offline, taps are kept',E,port?118:112,20,DIM,'right');
+ if(store.status.signedIn&&(!store.status.online||store.status.error))txt(store.status.error?'Not saving: '+store.status.error:'offline, taps are kept',E,port?118:788,20,DIM,'right');
  if(night()){x.fillStyle='rgba(0,0,0,0.72)';x.fillRect(-50,-50,DW+100,DH+100);}}
 /* once a minute: midnight, the wandering picture, the night */
 setInterval(function(){if(mode!=='work'){var y=YEAR;draw();if(y!==YEAR)store.listen();}},60000);

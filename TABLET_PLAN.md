@@ -3,7 +3,7 @@
 State on 2027-01-01. An old Samsung tablet in a printed frame on the wall, in the room that is
 both office and home gym. It shows the daily goals and the year, takes + taps, and runs
 workouts. **Built and online since 2027-01-01**: https://laufwerk-wall.web.app, connected to the
-phone app through Firebase. Not yet seen on the tablet itself.
+phone app through Firebase. He runs it on the tablet and says it works.
 
 ## What exists now
 
@@ -24,8 +24,9 @@ phone app through Firebase. Not yet seen on the tablet itself.
   the rest; they go to the goal of the same name as taps, and the finished session goes to the phone's
   history (`wall/sessions`), which does not count the reps again. A restart goes on mid-workout.
   There is no handing over of a running session between the two.
-- **Names** of goals show only while the + buttons are open (Claude's proposal, he has not objected).
-  Otherwise colours and units. Totals: reps goals, km, minutes; once-a-day goals have a ring only.
+- **Names are written out** beside the year totals ("Push-ups", "Kilometres run", "Minutes
+  meditated"), under the heading "2027 so far": he changed his mind about hiding them, it is at home.
+  Totals: reps goals, km, minutes; once-a-day goals have a ring only.
 - The picture wanders a few pixels and dims from 23 to 6; the screen is kept on by the page itself;
   the page looks for a new version of itself every half hour.
 
@@ -44,9 +45,6 @@ before signing in. Never test against the real project: its entries cannot be de
 ## Decided by him
 
 - The screen shows daily goals, a month calendar and year totals, dark, "colourful circles".
-- **No goal names for visitors**: with nobody touching it, the screen should not spell out the
-  specific goals. The prototype still shows names beside the year totals. Settle this with him
-  before step 3.
 - Logging matters more than hitting the goal; the goal is reached by logging.
 - Layout **Grid**. Year strip: weekly **Skyline** or **Terrain**. Colours: **Sunset** and
   **Aurora**. Both of each stay for now, switchable by touch.
