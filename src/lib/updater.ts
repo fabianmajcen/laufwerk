@@ -42,6 +42,12 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
 export async function downloadAndInstall(info: UpdateInfo, onProgress?: (pct: number | null) => void): Promise<void> {
   if (!Capacitor.isNativePlatform()) throw new Error("Updates install on the phone app");
   onProgress?.(null);
+  // an update must never be able to cost him his data
+  const { backupNow } = await import("./backup");
+  await backupNow().catch((e: unknown) => {
+    const why = e instanceof Error ? e.message : String(e);
+    if (!confirm(`The backup before the update failed: ${why}\n\nUpdate anyway?`)) throw new Error("Update cancelled");
+  });
 
   const path = `laufwerk-${info.version}.apk`;
   const dl = await Filesystem.downloadFile({

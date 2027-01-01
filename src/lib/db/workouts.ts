@@ -5,15 +5,13 @@
 // draft store — so a force-kill resumes from whatever was last written.
 import {
   db,
-  type ChallengeLogRow,
-  type ChallengeRow,
   type ScheduleDayRow,
   type ScheduleSlot,
   type WorkoutPlanRow,
   type WorkoutSessionRow,
 } from "./schema";
 import { PLAN_SEED, PLAN_SEED_VERSION } from "../workouts/planSeed";
-import { mainExercises, countsTowardWeek } from "../derive/workout";
+import { mainExercises, countsTowardWeek, setsDone } from "../derive/workout";
 import { addDays, isoDate } from "../format";
 
 // ---------- plans ----------
@@ -60,8 +58,15 @@ export async function ensureWorkoutPlansSeeded(): Promise<void> {
 
 // ---------- sessions ----------
 
+/** The session to resume or to ask about: the latest one still open. */
 export async function getActiveWorkoutSession(): Promise<WorkoutSessionRow | undefined> {
-  return db.workoutSessions.where("status").equals("active").first();
+  const open = await db.workoutSessions.where("status").equals("active").sortBy("startedAt");
+  return open[open.length - 1];
+}
+
+/** Open from an earlier day, or for longer than any workout lasts. */
+export function isStaleSession(s: WorkoutSessionRow): boolean {
+  return s.date !== isoDate(new Date()) || Date.now() - s.startedAt > 6 * 3600 * 1000;
 }
 
 export async function startWorkoutSession(planId: string): Promise<WorkoutSessionRow> {
@@ -98,18 +103,20 @@ export async function saveWorkoutSession(row: WorkoutSessionRow): Promise<void> 
 export async function finishWorkoutSession(
   id: string,
   status: "done" | "partial" | "discarded",
+  endedAt = Date.now(),
 ): Promise<void> {
   const row = await db.workoutSessions.get(id);
   if (!row) return;
   await db.workoutSessions.put({
     ...row,
     status,
-    endedAt: Date.now(),
+    endedAt,
     // runtime fields are meaningless once the session is closed
     restEndsAt: null,
     restCuedAt: null,
     holdStartedAt: null,
     halfSet: false,
+    lastSetId: null,
   });
 }
 
@@ -134,73 +141,21 @@ export async function deleteWorkoutSession(id: string): Promise<void> {
   await db.workoutSessions.delete(id);
 }
 
-/** Boot housekeeping. An "active" row from an earlier day is stale: if nothing
- *  was done it becomes "abandoned" silently, otherwise it is returned so the UI
- *  can ask once whether it counted. */
-export async function reapStaleWorkoutSessions(): Promise<WorkoutSessionRow | undefined> {
-  const active = await getActiveWorkoutSession();
-  if (!active) return undefined;
-  const stale = active.date !== isoDate(new Date()) || Date.now() - active.startedAt > 6 * 3600 * 1000;
-  if (!stale) return undefined;
-  const did = Object.values(active.progress).reduce((a, b) => a + b, 0) > 0;
-  if (!did) {
-    await db.workoutSessions.put({ ...active, status: "abandoned", endedAt: active.startedAt });
-    return undefined;
+/** Boot housekeeping: stale sessions in which nothing was done are closed
+ *  silently. Ones with work in them stay open until he says what they were. */
+export async function reapStaleWorkoutSessions(): Promise<void> {
+  const open = await db.workoutSessions.where("status").equals("active").toArray();
+  for (const s of open) {
+    if (isStaleSession(s) && setsDone(s) === 0) {
+      await db.workoutSessions.put({ ...s, status: "abandoned", endedAt: s.startedAt });
+    }
   }
-  return active;
 }
 
-// ---------- backup restore ----------
-
-/** Restore plans, sessions and the schedule from a Laufwerk JSON export.
- *
- *  This exists because workout data is the only thing in the app Garmin cannot
- *  give back: everything else re-syncs, so exporting without an import path
- *  meant the backup was not actually a backup. Merges by primary key rather
- *  than replacing, so importing an older file cannot delete newer sessions. */
-export async function importWorkouts(
-  json: string,
-): Promise<{ plans: number; sessions: number; schedule: number; challenges: number; challengeLogs: number }> {
-  const parsed = JSON.parse(json) as {
-    workoutPlans?: WorkoutPlanRow[];
-    workoutSessions?: WorkoutSessionRow[];
-    schedule?: ScheduleDayRow[];
-    challenges?: ChallengeRow[];
-    challengeLogs?: ChallengeLogRow[];
-  };
-  const plans = Array.isArray(parsed.workoutPlans) ? parsed.workoutPlans.filter((p) => p && typeof p.id === "string") : [];
-  const sessions = Array.isArray(parsed.workoutSessions)
-    ? parsed.workoutSessions.filter((s) => s && typeof s.id === "string" && typeof s.date === "string")
-    : [];
-  const schedule = Array.isArray(parsed.schedule)
-    ? parsed.schedule.filter((d) => d && typeof d.date === "string" && Array.isArray(d.slots))
-    : [];
-  // daily challenges are just as unrecoverable as workouts, so they ride along
-  const challenges = Array.isArray(parsed.challenges)
-    ? parsed.challenges.filter((c) => c && typeof c.id === "string" && typeof c.name === "string")
-    : [];
-  const challengeLogs = Array.isArray(parsed.challengeLogs)
-    ? parsed.challengeLogs.filter((l) => l && typeof l.id === "string" && typeof l.date === "string")
-    : [];
-
-  if (!plans.length && !sessions.length && !schedule.length && !challenges.length && !challengeLogs.length) {
-    throw new Error("No workout or challenge data found in that file.");
-  }
-  // never bring back a half-finished session as if it were live
-  const cleaned = sessions.map((s) => (s.status === "active" ? { ...s, status: "abandoned" as const } : s));
-
-  if (plans.length) await db.workoutPlans.bulkPut(plans);
-  if (cleaned.length) await db.workoutSessions.bulkPut(cleaned);
-  if (schedule.length) await db.schedule.bulkPut(schedule);
-  if (challenges.length) await db.challenges.bulkPut(challenges);
-  if (challengeLogs.length) await db.challengeLogs.bulkPut(challengeLogs);
-  return {
-    plans: plans.length,
-    sessions: cleaned.length,
-    schedule: schedule.length,
-    challenges: challenges.length,
-    challengeLogs: challengeLogs.length,
-  };
+/** The reps of an exercise the last time it was trained, set by set. */
+export async function getLastReps(exerciseId: string): Promise<number[] | undefined> {
+  const all = await db.workoutSessions.orderBy("startedAt").reverse().toArray();
+  return all.find((s) => countsTowardWeek(s) && s.reps?.[exerciseId]?.length)?.reps?.[exerciseId];
 }
 
 // ---------- schedule ----------

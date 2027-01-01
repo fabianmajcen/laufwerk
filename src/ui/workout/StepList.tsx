@@ -3,19 +3,25 @@
 // ones stay tappable so he can jump.
 import { useEffect, useRef } from "react";
 import type { WorkoutPlanRow, WorkoutSessionRow } from "../../lib/db/schema";
+import { useChallenges } from "../../lib/hooks";
+import { goalFor } from "../../lib/workouts/goalReps";
 
 export function StepList({
   plan,
   session,
+  lastReps,
   onJump,
 }: {
   plan: WorkoutPlanRow;
   session: WorkoutSessionRow;
+  /** the current exercise, last time, set by set */
+  lastReps?: number[];
   onJump: (i: number) => void;
 }) {
   const cursor = session.cursor ?? 0;
   const currentRef = useRef<HTMLDivElement>(null);
   const skipped = new Set(session.skipped ?? []);
+  const goals = useChallenges();
 
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -28,8 +34,15 @@ export function StepList({
         const done = session.progress[e.id] ?? 0;
         const isSkipped = skipped.has(e.id);
         const isCurrent = i === cursor;
+        const reps = session.reps?.[e.id] ?? [];
 
         if (isCurrent) {
+          const goal = goalFor(e, goals ?? []);
+          const facts = [
+            reps.length ? `Now ${reps.join(", ")}` : "",
+            lastReps?.length ? `Last time ${lastReps.join(", ")}` : "",
+            goal ? `Counts for your ${goal.name} goal` : "",
+          ].filter(Boolean);
           return (
             <div key={e.id + i} ref={currentRef} className="mx-4 mb-2 rounded-2xl bg-card p-4 ring-1 ring-accent">
               <div className="kicker">
@@ -62,6 +75,8 @@ export function StepList({
                 </span>
               </div>
 
+              {facts.length > 0 && <p className="tnum mt-2 text-[12px] leading-relaxed text-ink-3">{facts.join(" · ")}</p>}
+
               {e.note && (
                 <p className="mt-3 rounded-lg bg-elevated px-3 py-2 text-[12px] leading-relaxed text-ink-2">{e.note}</p>
               )}
@@ -84,7 +99,7 @@ export function StepList({
               {e.name}
             </span>
             <span className="tnum shrink-0 text-[12px] text-ink-3">
-              {isSkipped ? "skipped" : `${done}/${e.sets}`}
+              {isSkipped ? "skipped" : reps.length ? reps.join(", ") : `${done}/${e.sets}`}
             </span>
           </button>
         );

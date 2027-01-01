@@ -4,7 +4,9 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useWorkout } from "../../store/workoutStore";
 import { useSettings } from "../../store/settingsStore";
 import { setsDone } from "../../lib/derive/workout";
-import { addScheduleSlot, hasFutureSlot, nextPlanInRotation, suggestNextWorkoutDates } from "../../lib/db/workouts";
+import { addScheduleSlot, getWorkoutPlan, hasFutureSlot, nextPlanInRotation, suggestNextWorkoutDates } from "../../lib/db/workouts";
+import { goalFor } from "../../lib/workouts/goalReps";
+import { useChallenges } from "../../lib/hooks";
 import { fmtDuration } from "../../lib/format";
 import { Sheet, SheetButton } from "../components/Sheet";
 
@@ -28,14 +30,21 @@ export function WorkoutFinishedSheet() {
     return next && dates.length ? { next, dates } : null;
   }, [finished?.id, ask, restDays]);
 
+  const goals = useChallenges();
+  const plan = useLiveQuery(async () => (finished ? getWorkoutPlan(finished.planId) : undefined), [finished?.planId]);
   if (!finished) return null;
+  const counted = (plan?.exercises ?? []).flatMap((e) => {
+    const goal = goalFor(e, goals ?? []);
+    const n = (finished.reps?.[e.id] ?? []).reduce((a, b) => a + b, 0);
+    return goal && n > 0 ? [`${n} on your ${goal.name} goal`] : [];
+  });
   const mins = Math.round(((finished.endedAt ?? Date.now()) - finished.startedAt) / 60000);
   return (
     <Sheet
       title={`Day ${finished.planId} done`}
       subtitle={`${mins < 1 ? "under a minute" : `${mins} min`} · ${setsDone(finished)} sets${
         finished.status === "partial" ? " · counted as partial" : ""
-      }`}
+      }${counted.length ? ` · ${counted.join(", ")}` : ""}`}
       onClose={dismiss}
     >
       {offer && (
@@ -69,15 +78,17 @@ export function WorkoutFinishedSheet() {
 export function StaleSessionSheet() {
   const pending = useWorkout((s) => s.pendingVerdict);
   const resolve = useWorkout((s) => s.resolveVerdict);
+  const later = useWorkout((s) => s.postponeVerdict);
   if (!pending) return null;
   const when = new Date(pending.date + "T00:00:00").toLocaleDateString("en-GB", { weekday: "long" });
   return (
     <Sheet
       title={`Day ${pending.planId} was left running`}
-      subtitle={`${when}, ${setsDone(pending)} sets in, ${fmtDuration(
-        ((pending.endedAt ?? pending.startedAt) - pending.startedAt) / 1000,
-      )}. Should it count as a workout?`}
-      onClose={() => void resolve(false)}
+      subtitle={`${when}, ${setsDone(pending)} sets in${
+        pending.lastAt ? `, ${fmtDuration((pending.lastAt - pending.startedAt) / 1000)}` : ""
+      }. Should it count as a workout?`}
+      // a stray tap outside must not throw a workout away: it asks again later
+      onClose={later}
     >
       <SheetButton tone="primary" onClick={() => void resolve(true)}>
         Count it

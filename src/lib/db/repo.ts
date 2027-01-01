@@ -113,20 +113,15 @@ export async function setSyncState(key: string, value: unknown) {
   await db.syncState.put({ key, value });
 }
 
-/** Everything, for JSON export/backup. */
-export async function exportAll() {
-  return {
-    exportedAt: new Date().toISOString(),
-    activities: await db.activities.toArray(),
-    activityData: await db.activityData.toArray(),
-    wellness: await db.wellness.toArray(),
-    ranges: await db.ranges.toArray(),
-    kv: await db.kv.toArray(),
-    // user-authored and not re-syncable from Garmin, so this is the only copy
-    workoutPlans: await db.workoutPlans.toArray(),
-    workoutSessions: await db.workoutSessions.toArray(),
-    schedule: await db.schedule.toArray(),
-    challenges: await db.challenges.toArray(),
-    challengeLogs: await db.challengeLogs.toArray(),
-  };
+/** Everything that came from Garmin. His own tables are not touched, and nor are
+ *  the runs he excluded by hand: that choice did not come from Garmin. */
+export async function clearGarminData() {
+  await Promise.all([
+    db.activities.clear(),
+    db.activityData.clear(),
+    db.wellness.clear(),
+    db.ranges.clear(),
+    db.syncState.clear(),
+    db.kv.where("key").notEqual(EXCLUDED_KEY).delete(),
+  ]);
 }

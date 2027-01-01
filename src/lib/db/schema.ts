@@ -22,7 +22,7 @@ export interface ActivityRow extends ActivitySummary {
 // ---------- calisthenics (v2) ----------
 // Workout data is USER-AUTHORED and never re-syncable, unlike everything above
 // it, which comes from Garmin. Two consequences that must not be undone:
-//   1. it must be in exportAll(), and
+//   1. it must be in ownData() (restore.ts), and
 //   2. it must NOT be wiped by Settings' "Clear cached data".
 // Workouts also never enter `activities`, which is what makes it structurally
 // impossible for FabScore / ACWR to see them (running readiness stays a
@@ -33,7 +33,7 @@ export type ExerciseBlock = "warmup" | "main" | "cooldown";
 
 /** One line of a session. sets/restSec/target are ORIENTATION ONLY: never
  *  enforced, never compared against actuals. `target` is display prose lifted
- *  from cali_training_plan.md and is never parsed. */
+ *  from cali_training_plan.md; only the rep counter reads its first number. */
 export interface PlanExercise {
   /** slug, shared across plans so "how often did I train front lever" stays
    *  answerable later */
@@ -95,8 +95,13 @@ export interface WorkoutSessionRow {
   status: SessionStatus;
   startedAt: number;
   endedAt: number | null;
-  /** per-exercise sets ticked. Deliberately NOT reps, NOT load. */
+  /** per-exercise sets ticked */
   progress: Record<string, number>;
+  /** the reps of each set, for exercises counted in reps (per side where the
+   *  exercise is). Absent on sessions before v0.2.56. */
+  reps?: Record<string, number[]>;
+  /** epoch ms of the last thing done: when an interrupted session really ended */
+  lastAt?: number;
   skipped?: string[];
   note?: string;
   /** filled a scheduled slot */
@@ -115,6 +120,8 @@ export interface WorkoutSessionRow {
   holdStartedAt?: number | null;
   /** per-side: first side done */
   halfSet?: boolean;
+  /** exercise of the set just logged, so its reps can be corrected in the rest */
+  lastSetId?: string | null;
 }
 
 export interface ScheduleSlot {
@@ -138,7 +145,7 @@ export interface ScheduleDayRow {
 
 // ---------- daily challenges (v3) ----------
 // Small things done every day (push-ups, handstand practice, meditation). Same
-// rules as the workout tables: user-authored, so they are in exportAll() and
+// rules as the workout tables: user-authored, so they are in ownData() and
 // "Clear synced Garmin data" never touches them.
 
 export type ChallengeUnit = "reps" | "min" | "sec" | "times" | "custom";
@@ -152,10 +159,14 @@ export interface ChallengeRow {
   unitLabel?: string;
   /** the daily amount, in the unit; at least 1 */
   target: number;
+  /** what the + buttons add, smallest first; absent = derived from the target
+   *  (addSteps in lib/daily/presets.ts). Not indexed, so no new DB version. */
+  steps?: number[];
   /** palette key, see lib/daily/presets.ts */
   color: string;
-  /** local "HH:MM" for the reminder notification, null for none */
-  remindAt: string | null;
+  /** not used since v0.2.56: one morning and one evening reminder cover all
+   *  goals (settings.reminders). Still on older rows and backups. */
+  remindAt?: string | null;
   order: number;
   /** local date it was added: days before it never count as missed */
   since: string;
@@ -164,20 +175,37 @@ export interface ChallengeRow {
   updatedAt: number;
 }
 
+/** One tap on a + button. Parts are only ever appended (an undo is a negative
+ *  part) and carry a unique id: that is what makes filing a notification or
+ *  widget tap twice harmless, and what lets two devices merge a day later. */
+export interface ChallengePart {
+  /** unique id of the tap */
+  u: string;
+  /** what it changed the amount by; the parts of a day sum to its amount */
+  n: number;
+  at: number;
+  /** "timer": a goal timer ran to its end, or was ended early and counted;
+   *  "workout": reps of a set in a guided session */
+  src: "app" | "notification" | "widget" | "timer" | "workout";
+}
+
 export interface ChallengeLogRow {
   /** `${date}|${challengeId}`: one row per challenge per day */
   id: string;
   /** local YYYY-MM-DD */
   date: string;
   challengeId: string;
-  /** what was done that day, accumulated, in the challenge's unit */
+  /** what was done that day, accumulated, in the challenge's unit. 0 after an
+   *  undo: the row stays for its parts, and isLogDone() reads it as not done */
   amount: number;
   /** the target on that day, so editing it later cannot rewrite history */
   target: number;
   updatedAt: number;
   /** where the last write came from: the notification's Done button logs
    *  natively and the app files it on the next open */
-  source?: "app" | "notification";
+  source?: "app" | "notification" | "widget" | "timer" | "workout";
+  /** the taps behind `amount`; absent on days logged before v0.2.56 */
+  parts?: ChallengePart[];
 }
 
 class LaufwerkDB extends Dexie {

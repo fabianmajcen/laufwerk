@@ -11,7 +11,13 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
+
+import android.view.View;
+import android.widget.RemoteViews;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -21,13 +27,16 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
-import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
- * Reminder notifications for daily challenges and planned runs, scheduled here
+ * The morning and the evening reminder, each with every daily goal in it, and the
+ * Sunday summary. Scheduled here
  * so they fire with the app closed: the WebView never runs in the background.
  *
  * The web app hands over one JSON config (see src/lib/reminders.ts) with each
@@ -36,10 +45,11 @@ import java.util.Locale;
  * for the next thing due and re-armed each time it fires, so reminders keep
  * coming day after day without the app being opened.
  *
- * The notification's Done button logs natively. Those taps go to two places:
- * "pending", which the app files into its database on its next start, and
- * "nativeDone", which lets later reminders, streak counts and the widget treat
- * the challenge as done in the meantime.
+ * The + and Done buttons (notification and LogWidget) log natively: each tap is
+ * one entry with its own id in "pending". The app files them into its database
+ * and then acknowledges them, and only that removes them, so no tap is lost if
+ * the app dies in between, and the ids keep a repeat from counting twice. Until
+ * then every amount here is the app's last word plus the taps it has not filed.
  */
 final class DailyReminders {
 
@@ -49,22 +59,41 @@ final class DailyReminders {
     private static final String KEY_FIRED = "fired";
     /** [{id, date, at}] snoozed reminders */
     private static final String KEY_SNOOZES = "snoozes";
-    /** {date: [ids]} done via a notification, not yet filed by the app */
-    private static final String KEY_NATIVE_DONE = "nativeDone";
-    /** [{id, date, at}] Done taps waiting for the app */
+    /** [{u, id, date, at, n?, src}] taps waiting for the app; no n means Done */
     private static final String KEY_PENDING = "pending";
+    /** {id, n, date, at} the last + tap on the widget, for its Undo */
+    private static final String KEY_LAST = "lastTap";
 
     static final String ACTION_ALARM = "at.fmajcen.laufwerk.REMINDER_ALARM";
     static final String ACTION_DONE = "at.fmajcen.laufwerk.REMINDER_DONE";
     static final String ACTION_SNOOZE = "at.fmajcen.laufwerk.REMINDER_SNOOZE";
+    /** a + button, on a notification or the widget */
+    static final String ACTION_ADD = "at.fmajcen.laufwerk.LOG_ADD";
+    static final String ACTION_UNDO = "at.fmajcen.laufwerk.LOG_UNDO";
+    static final String EXTRA_N = "n";
+    static final String EXTRA_SRC = "src";
+    static final String SRC_WIDGET = "widget";
+    static final String SRC_NOTIFICATION = "notification";
+    static final String SRC_TIMER = "timer";
     static final String EXTRA_ID = "id";
     static final String EXTRA_DATE = "date";
     /** on the launch intent: where a tapped notification wants the app to land */
     static final String EXTRA_OPEN = "laufwerk.open";
 
     private static final String CHANNEL_DAILY = "daily_challenges";
-    private static final String CHANNEL_PLANNED = "planned_sessions";
-    private static final String PLANNED_ID = "__planned";
+    private static final String CHANNEL_WEEK = "week_summary";
+    /** was for planned runs, which are a line in the morning reminder now */
+    private static final String OLD_CHANNEL_PLANNED = "planned_sessions";
+    private static final String MORNING = "morning";
+    private static final String EVENING = "evening";
+    private static final String SUNDAY = "sunday";
+    /** the one snooze there can be */
+    private static final String GOALS = "goals";
+    /** on the goals reminder: what it shows, to tell whether it is out of date */
+    private static final String EXTRA_SHOWN = "laufwerk.shown";
+    private static final String EXTRA_SLOT = "laufwerk.slot";
+    /** more rows than this do not fit an expanded notification */
+    private static final int MAX_ROWS = 6;
 
     /** A late alarm (Doze, or inexact without the exact permission) is still
      *  worth a reminder up to this point; after it, the moment has passed. */
@@ -73,11 +102,12 @@ final class DailyReminders {
      *  posted. Covers the app reconfiguring in the seconds around a due time. */
     private static final long CATCH_UP_MS = 10 * 60 * 1000L;
     static final long SNOOZE_MS = 60 * 60 * 1000L;
-    /** how long Done taps are kept for streaks and the widget's week */
-    private static final int NATIVE_DONE_DAYS = 14;
+    /** how long the widget offers to take its last tap back */
+    private static final long UNDO_MS = 30 * 60 * 1000L;
 
     private static final int TEST_NOTIFICATION_ID = 998;
-    private static final int PLANNED_NOTIFICATION_ID = 999;
+    private static final int WEEK_NOTIFICATION_ID = 999;
+    private static final int GOALS_NOTIFICATION_ID = 997;
     private static final int ACCENT = Color.parseColor("#3987E5");
 
     private static final Object LOCK = new Object();
@@ -91,37 +121,152 @@ final class DailyReminders {
         synchronized (LOCK) {
             prefs(ctx).edit().putString(KEY_CONFIG, json).commit();
         }
+        syncShade(ctx);
+        LogWidget.refreshAll(ctx);
         rearm(ctx);
     }
 
-    /** Done taps since the last call, as a JSON array, and forgets them. The
-     *  app files them before it next configures, so from here on its config
-     *  carries them: nativeDone drops them too, which is also what makes an
-     *  in-app undo of a notification Done stick. */
-    static String takePending(Context ctx) {
+    /** Taps the app has not acknowledged, as a JSON array. Reading leaves them
+     *  in place; see ackTaps. */
+    static String pendingTaps(Context ctx) {
         synchronized (LOCK) {
             SharedPreferences p = prefs(ctx);
             JSONArray pending = readArray(p, KEY_PENDING);
-            JSONObject nd = readObject(p, KEY_NATIVE_DONE);
+            // taps from before they had ids (v0.2.55 and older)
+            boolean changed = false;
             for (int i = 0; i < pending.length(); i++) {
-                JSONObject c = pending.optJSONObject(i);
-                if (c == null) continue;
-                JSONArray ids = nd.optJSONArray(c.optString("date"));
-                if (ids != null) removeString(ids, c.optString("id"));
+                JSONObject t = pending.optJSONObject(i);
+                if (t == null || t.has("u")) continue;
+                put(t, "u", "old" + t.optLong("at") + t.optString("id"));
+                changed = true;
             }
-            p.edit()
-                    .putString(KEY_PENDING, "[]")
-                    .putString(KEY_NATIVE_DONE, nd.toString())
-                    .commit();
+            if (changed) p.edit().putString(KEY_PENDING, pending.toString()).commit();
             return pending.toString();
         }
     }
 
-    /** {date: [ids]} logged from notifications, for the widget's overlay. */
-    static JSONObject nativeDone(Context ctx) {
+    /** The app has these in its database. Its next config will include them,
+     *  but may arrive a moment later (or may have arrived already, in which
+     *  case `filed` lists them): folding the rest into the stored amounts here
+     *  keeps the numbers right in either order. */
+    static void ackTaps(Context ctx, JSONArray uids) {
         synchronized (LOCK) {
-            return readObject(prefs(ctx), KEY_NATIVE_DONE);
+            SharedPreferences p = prefs(ctx);
+            JSONObject cfg = readObject(p, KEY_CONFIG);
+            JSONArray pending = readArray(p, KEY_PENDING);
+            JSONObject done = cfg.optJSONObject("done");
+            JSONObject amounts = done != null ? done.optJSONObject("amounts") : null;
+            JSONArray keep = new JSONArray();
+            for (int i = 0; i < pending.length(); i++) {
+                JSONObject t = pending.optJSONObject(i);
+                if (t == null) continue;
+                String u = t.optString("u");
+                if (!containsString(uids, u)) {
+                    keep.put(t);
+                    continue;
+                }
+                if (amounts == null || !t.optString("date").equals(done.optString("date"))
+                        || containsString(done.optJSONArray("filed"), u)) {
+                    continue;
+                }
+                String id = t.optString("id");
+                put(amounts, id, applyTap(t, amounts.optInt(id, 0), targetOf(findChallenge(cfg, id))));
+            }
+            p.edit()
+                    .putString(KEY_PENDING, keep.toString())
+                    .putString(KEY_CONFIG, cfg.toString())
+                    .commit();
         }
+    }
+
+    /** {date: [ids]} where taps the app has not filed yet decide whether a day
+     *  is done, for the week widget's overlay: with `wantDone` the days they
+     *  complete, without it the ones an undo took below the goal again. */
+    static JSONObject overlay(Context ctx, boolean wantDone) {
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONObject cfg = readObject(p, KEY_CONFIG);
+            JSONArray pending = readArray(p, KEY_PENDING);
+            JSONObject stored = cfg.optJSONObject("done");
+            String configDate = stored != null ? stored.optString("date") : "";
+            JSONObject out = new JSONObject();
+            for (int i = 0; i < pending.length(); i++) {
+                JSONObject t = pending.optJSONObject(i);
+                if (t == null) continue;
+                String id = t.optString("id");
+                String date = t.optString("date");
+                if (isDone(cfg, pending, id, date) != wantDone) continue;
+                // "not done" needs the whole story of that day, and the config only
+                // tells it for its own date
+                if (!wantDone && !date.equals(configDate)) continue;
+                JSONArray ids = out.optJSONArray(date);
+                if (ids == null) ids = new JSONArray();
+                if (!containsString(ids, id)) ids.put(id);
+                put(out, date, ids);
+            }
+            return out;
+        }
+    }
+
+    /** What the + widget draws, for today: one per goal that has + buttons. Once
+     *  a day checks and minutes are finished from the reminder or the app. */
+    static final class Row {
+        String id;
+        String name;
+        String unit;
+        int color = ACCENT;
+        int amount;
+        int target;
+        boolean done;
+        int[] steps = new int[0];
+    }
+
+    static List<Row> rows(Context ctx) {
+        List<Row> out = new ArrayList<>();
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONObject cfg = readObject(p, KEY_CONFIG);
+            JSONArray pending = readArray(p, KEY_PENDING);
+            String today = today();
+            JSONArray challenges = cfg.optJSONArray("challenges");
+            for (int i = 0; challenges != null && i < challenges.length(); i++) {
+                JSONObject ch = challenges.optJSONObject(i);
+                if (ch == null || stepsOf(ch).length == 0) continue;
+                out.add(rowOf(cfg, pending, ch, today));
+            }
+        }
+        return out;
+    }
+
+    private static Row rowOf(JSONObject cfg, JSONArray pending, JSONObject ch, String today) {
+        Row r = new Row();
+        r.id = ch.optString("id");
+        r.name = ch.optString("name", "");
+        r.unit = ch.optString("unit", "");
+        r.color = colorOf(ch);
+        r.target = targetOf(ch);
+        r.amount = amountOn(cfg, pending, r.id, today);
+        r.done = isDone(cfg, pending, r.id, today);
+        r.steps = stepsOf(ch);
+        return r;
+    }
+
+    /** "+20 Push-ups" while the widget's last tap can still be taken back. */
+    static String undoLabel(Context ctx) {
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONObject last = usableLast(p);
+            if (last == null) return null;
+            JSONObject ch = findChallenge(readObject(p, KEY_CONFIG), last.optString("id"));
+            return ch == null ? null : "+" + last.optInt("n") + " " + ch.optString("name");
+        }
+    }
+
+    private static JSONObject usableLast(SharedPreferences p) {
+        JSONObject last = readObject(p, KEY_LAST);
+        long age = System.currentTimeMillis() - last.optLong("at", 0);
+        return last.optInt("n", 0) > 0 && age >= 0 && age < UNDO_MS && today().equals(last.optString("date"))
+                ? last : null;
     }
 
     // ---------------------------------------------------------------- alarm
@@ -164,20 +309,13 @@ final class DailyReminders {
         long next = Long.MAX_VALUE;
 
         JSONArray challenges = cfg.optJSONArray("challenges");
-        for (int i = 0; challenges != null && i < challenges.length(); i++) {
-            JSONObject ch = challenges.optJSONObject(i);
-            if (ch == null) continue;
-            next = Math.min(next, nextFor(ch.optString("id"), ch.optString("at", ""), fired, today, tomorrow, now));
+        JSONObject times = timesOf(cfg);
+        for (String slot : new String[]{MORNING, EVENING}) {
+            next = Math.min(next, nextFor(slot, times.optString(slot, ""), fired, today, tomorrow, now));
         }
-
-        JSONObject planned = cfg.optJSONObject("planned");
-        if (planned != null) {
-            JSONObject days = planned.optJSONObject("days");
-            // only worth waking the phone for when something is planned at all
-            if (days != null && days.length() > 0) {
-                next = Math.min(next, nextFor(PLANNED_ID, planned.optString("at", ""), fired, today, tomorrow, now));
-            }
-        }
+        int untilSunday = 6 - weekdayIndex(today);
+        next = Math.min(next, nextFor(SUNDAY, times.optString(SUNDAY, ""), fired,
+                addDays(today, untilSunday), addDays(today, untilSunday + 7), now));
 
         JSONArray snoozes = readArray(p, KEY_SNOOZES);
         for (int i = 0; i < snoozes.length(); i++) {
@@ -214,49 +352,52 @@ final class DailyReminders {
             SharedPreferences p = prefs(ctx);
             JSONObject cfg = readObject(p, KEY_CONFIG);
             JSONObject fired = readObject(p, KEY_FIRED);
-            JSONObject nd = readObject(p, KEY_NATIVE_DONE);
+            JSONArray pending = readArray(p, KEY_PENDING);
             String today = day(now);
 
-            JSONArray challenges = cfg.optJSONArray("challenges");
-            for (int i = 0; challenges != null && i < challenges.length(); i++) {
-                JSONObject ch = challenges.optJSONObject(i);
-                if (ch == null) continue;
-                String id = ch.optString("id");
-                if (!due(id, ch.optString("at", ""), fired, today, now)) continue;
-                put(fired, id, today + "@" + ch.optString("at"));
-                if (!isDone(cfg, nd, id, today)) postChallenge(ctx, cfg, nd, ch, today);
+            // past midnight, yesterday's list has had its day
+            Notification shown = shownGoals(ctx);
+            if (shown != null && !today.equals(shown.extras.getString(EXTRA_DATE))) {
+                NotificationManagerCompat.from(ctx).cancel(GOALS_NOTIFICATION_ID);
             }
 
-            JSONObject planned = cfg.optJSONObject("planned");
-            if (planned != null && due(PLANNED_ID, planned.optString("at", ""), fired, today, now)) {
-                put(fired, PLANNED_ID, today + "@" + planned.optString("at"));
-                JSONObject days = planned.optJSONObject("days");
-                String what = days != null ? days.optString(today, "") : "";
-                if (!what.isEmpty()) postPlanned(ctx, what);
-            }
-
-            // snoozes that are due; one carried past midnight is dropped, since
-            // it was about a day that is over
             JSONArray snoozes = readArray(p, KEY_SNOOZES);
             JSONArray keep = new JSONArray();
+            String post = null;
+            JSONObject times = timesOf(cfg);
+            for (String slot : new String[]{MORNING, EVENING}) {
+                String at = times.optString(slot, "");
+                if (!due(slot, at, fired, today, now)) continue;
+                put(fired, slot, today + "@" + at);
+                post = slot;
+            }
             for (int i = 0; i < snoozes.length(); i++) {
                 JSONObject s = snoozes.optJSONObject(i);
                 if (s == null) continue;
-                if (s.optLong("at") > now + 60_000L) {
-                    keep.put(s);
-                    continue;
-                }
-                String id = s.optString("id");
-                JSONObject ch = findChallenge(cfg, id);
-                if (ch != null && today.equals(s.optString("date")) && !isDone(cfg, nd, id, today)) {
-                    postChallenge(ctx, cfg, nd, ch, today);
-                }
+                if (s.optLong("at") > now + 60_000L) keep.put(s);
+                // one carried past midnight is dropped: it was about a day that is over
+                else if (post == null && today.equals(s.optString("date"))) post = s.optString("slot", EVENING);
+            }
+            long quietUntil = GoalTimer.runningUntil(ctx);
+            if (post != null && quietUntil > now) {
+                // no sound in the middle of meditating: right after the gong instead
+                keep = withoutSnooze(keep);
+                keep.put(snoozeEntry(post, today, quietUntil + 60_000L));
+            } else if (post != null) {
+                postGoals(ctx, cfg, pending, post, today, false);
+            }
+
+            String sundayAt = times.optString(SUNDAY, "");
+            if (weekdayIndex(today) == 6 && due(SUNDAY, sundayAt, fired, today, now)) {
+                put(fired, SUNDAY, today + "@" + sundayAt);
+                postWeek(ctx, cfg, pending, today);
             }
 
             p.edit().putString(KEY_FIRED, fired.toString()).putString(KEY_SNOOZES, keep.toString()).commit();
         }
         // the midnight alarm exists for this; any other one costs nothing extra
         ReadinessWidget.refreshAll(ctx);
+        LogWidget.refreshAll(ctx);
         rearm(ctx);
     }
 
@@ -271,52 +412,149 @@ final class DailyReminders {
 
     // ---------------------------------------------------------------- actions
 
-    /** The notification's Done button. */
-    static void markDone(Context ctx, String id, String date) {
+    /** Done, on a notification or the widget: tops the day up to its target. */
+    static void markDone(Context ctx, String id, String date, String src) {
         if (id == null || date == null) return;
         synchronized (LOCK) {
             SharedPreferences p = prefs(ctx);
-            JSONArray pending = readArray(p, KEY_PENDING);
-            JSONObject c = new JSONObject();
-            put(c, "id", id);
-            put(c, "date", date);
-            put(c, "at", System.currentTimeMillis());
-            pending.put(c);
-
-            JSONObject nd = readObject(p, KEY_NATIVE_DONE);
-            JSONArray ids = nd.optJSONArray(date);
-            if (ids == null) ids = new JSONArray();
-            if (!containsString(ids, id)) ids.put(id);
-            put(nd, date, ids);
-            pruneOldDays(nd, addDays(day(System.currentTimeMillis()), -NATIVE_DONE_DAYS));
-
-            p.edit()
-                    .putString(KEY_PENDING, pending.toString())
-                    .putString(KEY_NATIVE_DONE, nd.toString())
-                    .putString(KEY_SNOOZES, withoutSnooze(readArray(p, KEY_SNOOZES), id).toString())
-                    .commit();
+            p.edit().putString(KEY_PENDING, withTap(p, id, date, 0, src).toString()).commit();
         }
-        NotificationManagerCompat.from(ctx).cancel(notificationId(id));
+        afterTap(ctx);
+    }
+
+    /** A + button. Counts for the day it is tapped on, not the day a reminder
+     *  was posted: an amount is about when it was done. The reminder stays,
+     *  with the new count, until every goal is met. */
+    static void add(Context ctx, String id, int n, String src) {
+        if (id == null || n <= 0) return;
+        boolean fromWidget = SRC_WIDGET.equals(src);
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONObject cfg = readObject(p, KEY_CONFIG);
+            // removed in the app since this was drawn
+            if (findChallenge(cfg, id) == null) return;
+            String today = today();
+            JSONArray pending = withTap(p, id, today, n, src);
+            SharedPreferences.Editor e = p.edit().putString(KEY_PENDING, pending.toString());
+            if (fromWidget) {
+                JSONObject last = new JSONObject();
+                put(last, "id", id);
+                put(last, "n", n);
+                put(last, "date", today);
+                put(last, "at", System.currentTimeMillis());
+                e.putString(KEY_LAST, last.toString());
+            }
+            e.commit();
+        }
+        afterTap(ctx);
+    }
+
+    /** The widget's Undo: the last + tap again, negative. An entry of its own
+     *  rather than removing the first one, which the app may already have. */
+    static void undo(Context ctx) {
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONObject last = usableLast(p);
+            if (last != null) {
+                p.edit()
+                        .putString(KEY_PENDING, withTap(p, last.optString("id"), last.optString("date"),
+                                -last.optInt("n"), SRC_WIDGET).toString())
+                        .putString(KEY_LAST, "{}")
+                        .commit();
+            }
+        }
+        afterTap(ctx);
+    }
+
+    /** pending plus one tap; n = 0 stands for Done. Call under LOCK. */
+    private static JSONArray withTap(SharedPreferences p, String id, String date, int n, String src) {
+        JSONArray pending = readArray(p, KEY_PENDING);
+        JSONObject t = new JSONObject();
+        put(t, "u", UUID.randomUUID().toString());
+        put(t, "id", id);
+        put(t, "date", date);
+        put(t, "at", System.currentTimeMillis());
+        if (n != 0) put(t, "n", n);
+        put(t, "src", SRC_WIDGET.equals(src) || SRC_TIMER.equals(src) ? src : SRC_NOTIFICATION);
+        pending.put(t);
+        return pending;
+    }
+
+    /** A goal timer ran to its end. The app logs the same session under the same
+     *  uid if it is alive; the uid is what keeps that from counting twice. */
+    static void logTimer(Context ctx, String uid, String id, int minutes, String date) {
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONObject cfg = readObject(p, KEY_CONFIG);
+            if (findChallenge(cfg, id) == null) return;
+            JSONArray pending = withTap(p, id, date, minutes, SRC_TIMER);
+            put(pending.optJSONObject(pending.length() - 1), "u", uid);
+            p.edit().putString(KEY_PENDING, pending.toString()).commit();
+        }
+        afterTap(ctx);
+    }
+
+    private static void afterTap(Context ctx) {
+        syncShade(ctx);
         ReadinessWidget.refreshAll(ctx);
+        LogWidget.refreshAll(ctx);
         RemindersPlugin.emitCompletion();
         rearm(ctx);
     }
 
-    /** The notification's Snooze button: the same reminder again in an hour. */
-    static void snooze(Context ctx, String id, String date) {
-        if (id == null) return;
+    /** Brings the reminder in the shade up to date after anything was logged, and
+     *  takes it away once all goals are met. Only one that is still showing:
+     *  swiped away stays away. */
+    private static void syncShade(Context ctx) {
         synchronized (LOCK) {
             SharedPreferences p = prefs(ctx);
-            JSONArray snoozes = withoutSnooze(readArray(p, KEY_SNOOZES), id);
-            JSONObject s = new JSONObject();
-            put(s, "id", id);
-            put(s, "date", date != null ? date : day(System.currentTimeMillis()));
-            put(s, "at", System.currentTimeMillis() + SNOOZE_MS);
-            snoozes.put(s);
+            JSONObject cfg = readObject(p, KEY_CONFIG);
+            JSONArray pending = readArray(p, KEY_PENDING);
+            String today = today();
+            if (openCount(cfg, pending, today) == 0) {
+                // what was snoozed has nothing left to say
+                p.edit().putString(KEY_SNOOZES, "[]").commit();
+                NotificationManagerCompat.from(ctx).cancel(GOALS_NOTIFICATION_ID);
+                return;
+            }
+            Notification shown = shownGoals(ctx);
+            if (shown == null || !today.equals(shown.extras.getString(EXTRA_DATE))) return;
+            if (!goalsText(cfg, pending, today).equals(shown.extras.getString(EXTRA_SHOWN))) {
+                postGoals(ctx, cfg, pending, shown.extras.getString(EXTRA_SLOT, EVENING), today, true);
+            }
+        }
+    }
+
+    /** The goals reminder as it is in the shade now, null if it is not there. */
+    private static Notification shownGoals(Context ctx) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return null;
+        for (StatusBarNotification n : nm.getActiveNotifications()) {
+            if (n.getId() == GOALS_NOTIFICATION_ID) return n.getNotification();
+        }
+        return null;
+    }
+
+    /** The Snooze button: the same reminder again in an hour. */
+    static void snooze(Context ctx, String slot, String date) {
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(ctx);
+            JSONArray snoozes = withoutSnooze(readArray(p, KEY_SNOOZES));
+            snoozes.put(snoozeEntry(slot != null ? slot : EVENING, date != null ? date : today(),
+                    System.currentTimeMillis() + SNOOZE_MS));
             p.edit().putString(KEY_SNOOZES, snoozes.toString()).commit();
         }
-        NotificationManagerCompat.from(ctx).cancel(notificationId(id));
+        NotificationManagerCompat.from(ctx).cancel(GOALS_NOTIFICATION_ID);
         rearm(ctx);
+    }
+
+    private static JSONObject snoozeEntry(String slot, String date, long at) {
+        JSONObject s = new JSONObject();
+        put(s, "id", GOALS);
+        put(s, "slot", slot);
+        put(s, "date", date);
+        put(s, "at", at);
+        return s;
     }
 
     // ---------------------------------------------------------------- notifications
@@ -328,13 +566,14 @@ final class DailyReminders {
         // HIGH: a heads-up, because the morning one has to land while the phone
         // is still in his hand. Users can tone it down per channel.
         NotificationChannel daily = new NotificationChannel(
-                CHANNEL_DAILY, "Daily challenges", NotificationManager.IMPORTANCE_HIGH);
-        daily.setDescription("A reminder for each daily challenge that is still open at its time");
+                CHANNEL_DAILY, "Morning and evening", NotificationManager.IMPORTANCE_HIGH);
+        daily.setDescription("Your daily goals, while any of them is still open");
         nm.createNotificationChannel(daily);
-        NotificationChannel planned = new NotificationChannel(
-                CHANNEL_PLANNED, "Planned runs", NotificationManager.IMPORTANCE_DEFAULT);
-        planned.setDescription("A heads-up on days your week has a run or workout planned");
-        nm.createNotificationChannel(planned);
+        NotificationChannel week = new NotificationChannel(
+                CHANNEL_WEEK, "Sunday summary", NotificationManager.IMPORTANCE_DEFAULT);
+        week.setDescription("What you did this week");
+        nm.createNotificationChannel(week);
+        nm.deleteNotificationChannel(OLD_CHANNEL_PLANNED);
     }
 
     static boolean canPost(Context ctx) {
@@ -356,49 +595,217 @@ final class DailyReminders {
         }
     }
 
-    private static void postChallenge(Context ctx, JSONObject cfg, JSONObject nd, JSONObject ch, String today) {
-        String id = ch.optString("id");
-        String name = ch.optString("name", "Daily challenge");
-        String detail = ch.optString("detail", "");
-        int streak = streakBefore(cfg, nd, ch, today);
+    private static JSONObject timesOf(JSONObject cfg) {
+        JSONObject times = cfg.optJSONObject("times");
+        return times != null ? times : new JSONObject();
+    }
 
-        StringBuilder body = new StringBuilder(detail.isEmpty() ? "Still open today" : detail + " today");
-        if (streak >= 2) body.append(" · keep the ").append(streak).append("-day streak going");
+    private static int openCount(JSONObject cfg, JSONArray pending, String date) {
+        int open = 0;
+        for (JSONObject ch : challengesOf(cfg)) if (!isDone(cfg, pending, ch.optString("id"), date)) open++;
+        return open;
+    }
 
-        int nid = notificationId(id);
-        int color = ACCENT;
-        try {
-            color = Color.parseColor(ch.optString("color", "#3987E5"));
-        } catch (Exception ignored) {
-            // keep the accent
+    private static List<JSONObject> challengesOf(JSONObject cfg) {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray a = cfg.optJSONArray("challenges");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject ch = a.optJSONObject(i);
+            if (ch != null) out.add(ch);
         }
+        return out;
+    }
+
+    /** "30 of 50 reps", "once today", "done". */
+    private static String stateText(JSONObject cfg, JSONArray pending, JSONObject ch, String today) {
+        String id = ch.optString("id");
+        String unit = ch.optString("unit");
+        String detail = ch.optString("detail", "");
+        int amount = amountOn(cfg, pending, id, today);
+        if (isDone(cfg, pending, id, today)) return detail.isEmpty() ? "Done" : amount + " " + unit;
+        if (detail.isEmpty()) return "Once today";
+        return amount > 0 ? amount + " of " + detail : detail;
+    }
+
+    /** One line for the collapsed reminder: what is open, then what is done. */
+    private static String goalsText(JSONObject cfg, JSONArray pending, String today) {
+        List<String> open = new ArrayList<>();
+        List<String> done = new ArrayList<>();
+        for (JSONObject ch : challengesOf(cfg)) {
+            boolean isDone = isDone(cfg, pending, ch.optString("id"), today);
+            boolean counted = !ch.optString("detail").isEmpty();
+            String name = ch.optString("name");
+            if (isDone) done.add(name + " ✓");
+            else open.add(counted ? name + " " + amountOn(cfg, pending, ch.optString("id"), today)
+                    + "/" + targetOf(ch) : name);
+        }
+        open.addAll(done);
+        return android.text.TextUtils.join(" · ", open);
+    }
+
+    /** The morning or evening reminder: every goal, with its own buttons. Android
+     *  allows three buttons on a normal notification, so this one draws its own
+     *  rows. Not posted when nothing is open.
+     *  @param update same reminder, new count: no second sound or heads-up */
+    private static void postGoals(Context ctx, JSONObject cfg, JSONArray pending, String slot, String today,
+                                  boolean update) {
+        List<JSONObject> all = challengesOf(cfg);
+        int open = openCount(cfg, pending, today);
+        JSONObject days = cfg.optJSONObject("planned");
+        String what = MORNING.equals(slot) && days != null ? days.optString(today, "") : "";
+        String plan = "run+workout".equals(what) ? "Run and workout planned"
+                : "workout".equals(what) ? "Workout planned" : "run".equals(what) ? "Run planned" : "";
+        if (open == 0 && plan.isEmpty()) return;
+
+        String title = MORNING.equals(slot)
+                ? "Good morning" + (open > 0 ? ", " + open + (open == 1 ? " goal" : " goals") + " today" : "")
+                : open == all.size() ? open + (open == 1 ? " goal" : " goals") + " still open"
+                : open + " of " + all.size() + " goals still open";
+        String text = goalsText(cfg, pending, today);
+        if (!plan.isEmpty()) title = plan + (open > 0 ? " · " + open + (open == 1 ? " goal" : " goals") : "");
+
+        RemoteViews big = new RemoteViews(ctx.getPackageName(), R.layout.notif_goals);
+        big.setTextViewText(R.id.notif_title, title);
+        List<JSONObject> order = new ArrayList<>();
+        for (JSONObject ch : all) if (!isDone(cfg, pending, ch.optString("id"), today)) order.add(ch);
+        for (JSONObject ch : all) if (!order.contains(ch)) order.add(ch);
+        int shown = order.size() > MAX_ROWS ? MAX_ROWS - 1 : order.size();
+        for (int i = 0; i < shown; i++) big.addView(R.id.notif_rows, goalRow(ctx, cfg, pending, order.get(i), today));
+        if (shown < order.size()) {
+            big.setTextViewText(R.id.notif_more, (order.size() - shown) + " more in the app");
+            big.setViewVisibility(R.id.notif_more, View.VISIBLE);
+        }
+
+        Bundle extras = new Bundle();
+        extras.putString(EXTRA_SHOWN, text);
+        extras.putString(EXTRA_SLOT, slot);
+        extras.putString(EXTRA_DATE, today);
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_DAILY)
                 .setSmallIcon(R.drawable.ic_stat_laufwerk)
-                .setContentTitle(name)
-                .setContentText(body.toString())
-                .setColor(color)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setColor(ACCENT)
+                .setOnlyAlertOnce(update)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
-                .setContentIntent(openIntent(ctx, nid * 4 + 3, "daily"))
-                .addAction(0, "Done", actionIntent(ctx, ACTION_DONE, id, today, nid * 4 + 1))
-                .addAction(0, "Snooze 1 h", actionIntent(ctx, ACTION_SNOOZE, id, today, nid * 4 + 2));
-        post(ctx, nid, b.build());
+                .addExtras(extras)
+                .setContentIntent(openIntent(ctx, GOALS_NOTIFICATION_ID, "daily"));
+        if (!all.isEmpty()) {
+            b.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomBigContentView(big)
+                    .addAction(0, "Snooze 1 h", actionIntent(ctx, ACTION_SNOOZE, slot, today, GOALS_NOTIFICATION_ID));
+        }
+        post(ctx, GOALS_NOTIFICATION_ID, b.build());
     }
 
-    private static void postPlanned(Context ctx, String what) {
-        String title = "run+workout".equals(what)
-                ? "Run and workout planned today"
-                : "workout".equals(what) ? "Workout planned today" : "Run planned today";
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_PLANNED)
+    private static RemoteViews goalRow(Context ctx, JSONObject cfg, JSONArray pending, JSONObject ch, String today) {
+        String id = ch.optString("id");
+        boolean done = isDone(cfg, pending, id, today);
+        RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.notif_goal_row);
+        v.setImageViewBitmap(R.id.notif_ring, LogWidget.ring(ctx, rowOf(cfg, pending, ch, today)));
+        v.setTextViewText(R.id.notif_name, ch.optString("name"));
+        int streak = streakBefore(cfg, pending, ch, today);
+        String state = stateText(cfg, pending, ch, today);
+        v.setTextViewText(R.id.notif_state, !done && streak >= 2 ? state + " · " + streak + " days in a row" : state);
+        if (done) return v;
+        int nid = notificationId(id);
+        int[] steps = stepsOf(ch);
+        if (steps.length > 0) {
+            button(v, R.id.notif_btn1, "+" + steps[0], "Add " + steps[0] + ", " + ch.optString("name"),
+                    addIntent(ctx, id, steps[0], SRC_NOTIFICATION));
+            if (steps.length > 1) {
+                button(v, R.id.notif_btn2, "+" + steps[1], "Add " + steps[1] + ", " + ch.optString("name"),
+                        addIntent(ctx, id, steps[1], SRC_NOTIFICATION));
+            }
+        } else {
+            if (ch.optBoolean("timer")) {
+                button(v, R.id.notif_btn1, "Timer", ch.optString("name") + " timer",
+                        openIntent(ctx, nid * 4, "timer:" + id));
+            }
+            button(v, R.id.notif_btn2, "Done", ch.optString("name") + " done",
+                    actionIntent(ctx, ACTION_DONE, id, today, nid * 4 + 1));
+        }
+        return v;
+    }
+
+    private static void button(RemoteViews v, int viewId, String text, String description, PendingIntent pi) {
+        v.setViewVisibility(viewId, View.VISIBLE);
+        v.setTextViewText(viewId, text);
+        v.setContentDescription(viewId, description);
+        v.setOnClickPendingIntent(viewId, pi);
+    }
+
+    /** Sunday evening: what the week added up to. The app's numbers as of its last
+     *  start, plus what was tapped since; runs are as of the last sync. */
+    private static void postWeek(Context ctx, JSONObject cfg, JSONArray pending, String today) {
+        String monday = addDays(today, -weekdayIndex(today));
+        JSONObject week = cfg.optJSONObject("week");
+        if (week == null) week = new JSONObject();
+        boolean current = monday.equals(week.optString("start"));
+        String known = cfg.optJSONObject("done") != null ? cfg.optJSONObject("done").optString("date") : "";
+        JSONObject sums = current && week.optJSONObject("sums") != null ? week.optJSONObject("sums") : new JSONObject();
+        JSONObject years = week.optJSONObject("years") != null ? week.optJSONObject("years") : new JSONObject();
+        boolean sameYear = today.substring(0, 4).equals(week.optString("year"));
+
+        List<String> lines = new ArrayList<>();
+        List<String> brief = new ArrayList<>();
+        int runs = current ? week.optInt("runs") : 0;
+        if (runs > 0) brief.add(runs + (runs == 1 ? " run, " : " runs, ") + week.optString("km"));
+        int workouts = current ? week.optInt("workouts") : 0;
+        if (workouts > 0) brief.add(workouts + (workouts == 1 ? " workout" : " workouts"));
+        lines.addAll(brief);
+
+        List<JSONObject> all = challengesOf(cfg);
+        for (JSONObject ch : all) {
+            String id = ch.optString("id");
+            int sum = sums.optInt(id);
+            int since = 0;
+            for (int i = 0; i < 7; i++) {
+                String d = addDays(monday, i);
+                if (d.compareTo(known) < 0 || d.compareTo(today) > 0) continue;
+                since += amountOn(cfg, pending, id, d) - (d.equals(known) ? appAmount(cfg, id) : 0);
+            }
+            sum += since;
+            if (sum <= 0) continue;
+            String name = ch.optString("name");
+            boolean check = ch.optString("detail").isEmpty();
+            String line = check ? name + ": " + sum + (sum == 1 ? " day" : " days")
+                    : name + ": " + grouped(sum) + " " + ch.optString("unit");
+            int year = (sameYear ? years.optInt(id) : 0) + since;
+            if (!check && year > sum) line += ", " + grouped(year) + " this year";
+            lines.add(line);
+            brief.add(check ? name + " " + sum + "x" : name + " " + grouped(sum));
+        }
+        int full = current ? week.optInt("fullDays") : 0;
+        for (int i = 0; i < 7 && !all.isEmpty(); i++) {
+            String d = addDays(monday, i);
+            if (d.compareTo(known) >= 0 && d.compareTo(today) <= 0 && openCount(cfg, pending, d) == 0) full++;
+        }
+        if (full > 0) lines.add("All goals met on " + full + (full == 1 ? " day" : " of 7 days"));
+
+        String text = brief.isEmpty() ? "A quiet one. A new week starts tomorrow." : android.text.TextUtils.join(" · ", brief);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_WEEK)
                 .setSmallIcon(R.drawable.ic_stat_laufwerk)
-                .setContentTitle(title)
-                .setContentText("Your readiness for today is in Laufwerk.")
+                .setContentTitle("Your week")
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle()
+                        .bigText(lines.isEmpty() ? text : android.text.TextUtils.join("\n", lines)))
                 .setColor(ACCENT)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setAutoCancel(true)
-                .setContentIntent(openIntent(ctx, PLANNED_NOTIFICATION_ID * 4 + 3, "today"));
-        post(ctx, PLANNED_NOTIFICATION_ID, b.build());
+                .setContentIntent(openIntent(ctx, WEEK_NOTIFICATION_ID, "daily"));
+        post(ctx, WEEK_NOTIFICATION_ID, b.build());
+    }
+
+    private static int appAmount(JSONObject cfg, String id) {
+        JSONObject done = cfg.optJSONObject("done");
+        JSONObject amounts = done != null ? done.optJSONObject("amounts") : null;
+        return amounts != null ? amounts.optInt(id, 0) : 0;
+    }
+
+    private static String grouped(int n) {
+        return String.format(Locale.UK, "%,d", n);
     }
 
     static void postTest(Context ctx) {
@@ -412,12 +819,12 @@ final class DailyReminders {
         post(ctx, TEST_NOTIFICATION_ID, b.build());
     }
 
-    /** Stable per challenge, so a snooze or a second post replaces the first. */
-    static int notificationId(String id) {
+    /** Stable per goal, for the request codes of its buttons. */
+    private static int notificationId(String id) {
         return 1000 + (id.hashCode() & 0xfff);
     }
 
-    private static PendingIntent openIntent(Context ctx, int requestCode, String target) {
+    static PendingIntent openIntent(Context ctx, int requestCode, String target) {
         Intent i = new Intent(ctx, MainActivity.class);
         i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         i.putExtra(EXTRA_OPEN, target);
@@ -434,6 +841,27 @@ final class DailyReminders {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    /** Extras do not tell PendingIntents apart, so the data URI does: one per
+     *  challenge, amount and place. */
+    static PendingIntent addIntent(Context ctx, String id, int n, String src) {
+        Intent i = new Intent(ctx, ReminderReceiver.class);
+        i.setAction(ACTION_ADD);
+        i.setData(new Uri.Builder().scheme("laufwerk").authority(src).appendPath(id)
+                .appendPath(String.valueOf(n)).build());
+        i.putExtra(EXTRA_ID, id);
+        i.putExtra(EXTRA_N, n);
+        i.putExtra(EXTRA_SRC, src);
+        return PendingIntent.getBroadcast(ctx, 0, i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static PendingIntent undoIntent(Context ctx) {
+        Intent i = new Intent(ctx, ReminderReceiver.class);
+        i.setAction(ACTION_UNDO);
+        return PendingIntent.getBroadcast(ctx, 0, i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
     private static PendingIntent alarmIntent(Context ctx) {
         Intent i = new Intent(ctx, ReminderReceiver.class);
         i.setAction(ACTION_ALARM);
@@ -443,21 +871,66 @@ final class DailyReminders {
 
     // ---------------------------------------------------------------- done & streaks
 
-    /** Done on `date`, by the app's last word or a notification tap since. */
-    private static boolean isDone(JSONObject cfg, JSONObject nd, String id, String date) {
+    /** One tap on top of an amount. Never below zero, as in the app. */
+    private static int applyTap(JSONObject tap, int amount, int target) {
+        return tap.has("n") ? Math.max(0, amount + tap.optInt("n")) : Math.max(amount, target);
+    }
+
+    /** The amount on `date`: the app's last word, then the taps it has not
+     *  filed, in the order they were made. */
+    private static int amountOn(JSONObject cfg, JSONArray pending, String id, String date) {
         JSONObject done = cfg.optJSONObject("done");
-        if (done != null && date.equals(done.optString("date"))
-                && containsString(done.optJSONArray("ids"), id)) {
-            return true;
+        int target = targetOf(findChallenge(cfg, id));
+        int amount = 0;
+        JSONArray filed = null;
+        if (done != null && date.equals(done.optString("date"))) {
+            JSONObject amounts = done.optJSONObject("amounts");
+            if (amounts != null) {
+                amount = amounts.optInt(id, 0);
+                filed = done.optJSONArray("filed");
+            } else if (containsString(done.optJSONArray("ids"), id)) {
+                // a config written by v0.2.55 or older only knows done or not
+                amount = target;
+            }
         }
-        return containsString(nd.optJSONArray(date), id);
+        for (int i = 0; i < pending.length(); i++) {
+            JSONObject t = pending.optJSONObject(i);
+            if (t == null || !id.equals(t.optString("id")) || !date.equals(t.optString("date"))) continue;
+            if (containsString(filed, t.optString("u"))) continue;
+            amount = applyTap(t, amount, target);
+        }
+        return amount;
+    }
+
+    private static boolean isDone(JSONObject cfg, JSONArray pending, String id, String date) {
+        return amountOn(cfg, pending, id, date) >= targetOf(findChallenge(cfg, id));
+    }
+
+    private static int targetOf(JSONObject ch) {
+        return ch == null ? 1 : Math.max(1, ch.optInt("target", 1));
+    }
+
+    private static int[] stepsOf(JSONObject ch) {
+        JSONArray a = ch.optJSONArray("steps");
+        int n = a == null ? 0 : Math.min(2, a.length());
+        int[] out = new int[n];
+        for (int i = 0; i < n; i++) out[i] = a.optInt(i);
+        return out;
+    }
+
+    private static int colorOf(JSONObject ch) {
+        try {
+            return Color.parseColor(ch.optString("color", "#3987E5"));
+        } catch (Exception e) {
+            return ACCENT;
+        }
     }
 
     /** The streak as it stands going into `today`. The app's count ends at
      *  `streakThrough`; days after that are walked here, from what the app
      *  said was done and from notification taps, so the number stays right
      *  on mornings when the app has not been opened for a while. */
-    private static int streakBefore(JSONObject cfg, JSONObject nd, JSONObject ch, String today) {
+    private static int streakBefore(JSONObject cfg, JSONArray pending, JSONObject ch, String today) {
         String id = ch.optString("id");
         String through = ch.optString("streakThrough", "");
         int base = ch.optInt("streak", 0);
@@ -465,7 +938,7 @@ final class DailyReminders {
         int extra = 0;
         for (int guard = 0; guard < 400; guard++) {
             if (d.equals(through)) return extra + base;
-            if (!isDone(cfg, nd, id, d)) return extra;
+            if (!isDone(cfg, pending, id, d)) return extra;
             extra++;
             d = addDays(d, -1);
         }
@@ -481,20 +954,9 @@ final class DailyReminders {
         return null;
     }
 
-    private static JSONArray withoutSnooze(JSONArray snoozes, String id) {
-        JSONArray out = new JSONArray();
-        for (int i = 0; i < snoozes.length(); i++) {
-            JSONObject s = snoozes.optJSONObject(i);
-            if (s != null && !id.equals(s.optString("id"))) out.put(s);
-        }
-        return out;
-    }
-
-    private static void pruneOldDays(JSONObject byDate, String before) {
-        Iterator<String> keys = byDate.keys();
-        while (keys.hasNext()) {
-            if (keys.next().compareTo(before) < 0) keys.remove();
-        }
+    /** Without the goals reminder's own; also drops what older versions stored. */
+    private static JSONArray withoutSnooze(JSONArray snoozes) {
+        return new JSONArray();
     }
 
     // ---------------------------------------------------------------- dates
@@ -595,12 +1057,6 @@ final class DailyReminders {
             if (s.equals(a.optString(i))) return true;
         }
         return false;
-    }
-
-    private static void removeString(JSONArray a, String s) {
-        for (int i = a.length() - 1; i >= 0; i--) {
-            if (s.equals(a.optString(i))) a.remove(i);
-        }
     }
 
     /** JSONObject.put without the checked exception (it only throws on a null

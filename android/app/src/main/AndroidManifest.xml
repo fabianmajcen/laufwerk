@@ -49,6 +49,18 @@
                 android:resource="@xml/week_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".LogWidget"
+            android:label="@string/log_widget_label"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/log_widget_info" />
+        </receiver>
+
         <!-- Reminder alarms and the notification buttons arrive by explicit
              intent; the filter is for the system broadcasts after which the
              alarm must be set again. Not exported: system broadcasts still

@@ -6,4 +6,6 @@
     <string name="custom_url_scheme">at.fmajcen.laufwerk</string>
     <string name="widget_description">Your week, Monday to Sunday: runs and daily challenges.</string>
     <string name="week_widget_description">Readiness, runs and today\'s challenges, with the week underneath.</string>
+    <string name="log_widget_label">Laufwerk + buttons</string>
+    <string name="log_widget_description">Log your daily goals from the home screen: one row per goal, with its + buttons.</string>
 </resources>

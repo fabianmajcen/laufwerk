@@ -5,29 +5,30 @@ import { useState } from "react";
 import { Card } from "../components/ScreenHeader";
 import { ExploreRow } from "../components/SubScreen";
 import { useDaily } from "../../lib/hooks";
+import { useSettings } from "../../store/settingsStore";
 import { draftFromPreset } from "../../lib/db/daily";
-import { CHALLENGE_PRESETS, challengeCss, fmtPerDay, nextFreeColor } from "../../lib/daily/presets";
+import { CHALLENGE_PRESETS, challengeCss, fmtPerDay, isCheckOnly, nextFreeColor, unitWord } from "../../lib/daily/presets";
 import type { ChallengeToday } from "../../lib/derive/daily";
 import { weekStartOf } from "../../lib/derive/weekly";
 import { addDays, isoDate } from "../../lib/format";
 import { ChallengeEditor, type EditorTarget } from "./ChallengeEditor";
 import { ReminderBanner } from "./ReminderStatus";
-import { BellIcon, FlameIcon, PlusIcon } from "../components/icons";
+import { FlameIcon, PlusIcon } from "../components/icons";
 
 const WEEKS = 16;
 
 export function DailyScreen() {
   const daily = useDaily();
+  const remindersOn = useSettings((s) => s.reminders.morning || s.reminders.evening);
   const [editing, setEditing] = useState<EditorTarget | null>(null);
   if (!daily) return null;
 
   const active = new Set(daily.items.map((i) => i.challenge.id));
   const offers = CHALLENGE_PRESETS.filter((p) => !active.has(p.id));
-  const anyReminder = daily.items.some((i) => i.challenge.remindAt != null);
 
   return (
     <>
-      <ReminderBanner needed={anyReminder} />
+      <ReminderBanner needed={daily.total > 0 && remindersOn} />
 
       {daily.items.map((item) => (
         <ChallengeHistory
@@ -43,7 +44,7 @@ export function DailyScreen() {
           <ExploreRow
             key={p.id}
             title={p.name}
-            subtitle={`${fmtPerDay(p)}${p.remindAt ? `, reminder at ${p.remindAt}` : ""}`}
+            subtitle={fmtPerDay(p)}
             onClick={() => setEditing({ mode: "add", draft: draftFromPreset(p), presetId: p.id })}
             icon={<PlusIcon />}
             iconStyle={{ color: challengeCss(p.color) }}
@@ -60,7 +61,6 @@ export function DailyScreen() {
                 unit: "reps",
                 target: 10,
                 color: nextFreeColor(daily.items.map((i) => i.challenge.color)),
-                remindAt: null,
               },
             })
           }
@@ -93,17 +93,19 @@ function ChallengeHistory({ item, today, onEdit }: { item: ChallengeToday; today
         <span className="mt-1 h-3 w-3 shrink-0 rounded-full" style={{ background: color }} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[16px] font-semibold">{c.name}</span>
-          <span className="flex items-center gap-1.5 text-[12px] text-ink-3">
-            <span>{fmtPerDay(c)}</span>
-            {c.remindAt && (
-              <span className="tnum flex items-center gap-0.5">
-                · <BellIcon size={11} /> {c.remindAt}
-              </span>
-            )}
-          </span>
+          <span className="block text-[12px] text-ink-3">{fmtPerDay(c)}</span>
         </span>
         <span className="shrink-0 text-[13px] text-accent">Edit</span>
       </button>
+
+      {!isCheckOnly(c) && (
+        <p className="mb-3 flex items-baseline gap-1.5">
+          <span className="tnum text-[26px] font-semibold leading-none">{item.year.toLocaleString("en-GB")}</span>
+          <span className="text-[13px] text-ink-3">
+            {unitWord(c, item.year)} in {today.slice(0, 4)}
+          </span>
+        </p>
+      )}
 
       <div className="mb-3 grid grid-cols-3 gap-2">
         <Stat

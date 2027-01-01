@@ -2,8 +2,17 @@
 // zustand sync store; durable per-item ingest means an abort or app kill
 // loses nothing (the planner recomputes what's missing next run).
 import { db } from "../db/schema";
-import { bulkPutWellness, putActivityData, putWellness, setKv, setSyncState, upsertActivities } from "../db/repo";
-import { gcGet, getDisplayName, sleep, RateLimitedError } from "../garmin/client";
+import {
+  bulkPutWellness,
+  getAllRuns,
+  getSyncState,
+  putActivityData,
+  putWellness,
+  setKv,
+  setSyncState,
+  upsertActivities,
+} from "../db/repo";
+import { GcHttpError, gcGet, getDisplayName, sleep, RateLimitedError } from "../garmin/client";
 import { AuthExpiredError } from "../garmin/auth";
 import { ep } from "../garmin/endpoints";
 import { buildActivityData, explodeRangePayload, INGEST_VERSION } from "./ingest";
@@ -14,6 +23,22 @@ import type { ActivitySummary, ActivityWeather, HrTimeInZone, LapDTO } from "../
 
 let abortRequested = false;
 let running = false;
+
+const PAGE = 100;
+/** this many failures in a row is no connection, not bad luck */
+const GIVE_UP_AFTER = 3;
+
+/** For data that may simply not exist (no weather for a treadmill run): a "no"
+ *  from Garmin is null. Anything else is a failure and must not be stored as if
+ *  the data were empty, or it is never asked for again. */
+async function optional<T>(p: Promise<T>): Promise<T | null> {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof GcHttpError && e.status < 500) return null;
+    throw e;
+  }
+}
 
 export function abortSync() {
   abortRequested = true;
@@ -43,6 +68,8 @@ export async function syncNow(): Promise<void> {
     let total = items.length;
     let done = 0;
     store.setPhase("running");
+    let failed = 0;
+    let inARow = 0;
 
     const tick = async (label: string) => {
       done++;
@@ -57,15 +84,10 @@ export async function syncNow(): Promise<void> {
       }
       try {
         if (item.kind === "activities") {
-          const extra = await runActivities(planSettings, displayName, () => abortRequested, async (label) => {
-            done++;
-            total++;
-            store.progress(done, total, label);
-            await sleep(delayMs + Math.random() * 150);
-          });
-          total += extra;
+          failed += await runActivities(() => abortRequested, delayMs, (n) => (total += n), tick);
+          if (abortRequested) continue;
         } else if (item.kind === "singleton") {
-          const payload = await gcGet(ep.personalRecords(displayName)).catch(() => null);
+          const payload = await optional(gcGet(ep.personalRecords(displayName)));
           if (payload != null) await setKv("personalRecords", { payload, fetchedAt: Date.now() });
         } else if (item.kind === "perDay") {
           const payload = await fetchPerDay(item.metric, item.date, displayName);
@@ -90,6 +112,7 @@ export async function syncNow(): Promise<void> {
             if (fillers.length) await bulkPutWellness(fillers);
           }
         }
+        inARow = 0;
         await tick(item.label);
       } catch (e) {
         if (e instanceof RateLimitedError) {
@@ -102,10 +125,20 @@ export async function syncNow(): Promise<void> {
           return;
         }
         console.warn(`sync item failed (${item.label})`, e);
+        failed++;
+        if (++inARow >= GIVE_UP_AFTER) {
+          store.setPhase("error", "Garmin cannot be reached. What was loaded is saved, the rest comes with the next sync.");
+          return;
+        }
         await tick(item.label + " (failed)");
       }
     }
 
+    if (failed) {
+      // not counted as a sync, so the next start of the app tries again
+      store.setPhase("error", `${failed} ${failed === 1 ? "part" : "parts"} could not be loaded. The next sync gets them.`);
+      return;
+    }
     await setSyncState("lastSyncAt", Date.now());
     store.setLastSyncAt(Date.now());
     store.setPhase("done");
@@ -116,43 +149,62 @@ export async function syncNow(): Promise<void> {
   }
 }
 
-/** Activities list + per-new-run detail bundles. Returns nothing; bundles are
- *  fetched inline (progress via onBundle so totals stay honest). */
+/** Every activity ever recorded, once; after that only what is new. */
+async function listActivities(aborted: () => boolean, delayMs: number): Promise<void> {
+  const known = new Set(await db.activities.toCollection().primaryKeys());
+  const haveAll = (await getSyncState<boolean>("allActivitiesListed")) === true;
+  for (let start = 0; !aborted(); start += PAGE) {
+    const page = await gcGet<ActivitySummary[]>(ep.activities(start, PAGE));
+    if (!Array.isArray(page)) throw new Error("activities list: unexpected answer");
+    await upsertActivities(page);
+    if (page.length < PAGE) {
+      await setSyncState("allActivitiesListed", true);
+      return;
+    }
+    if (haveAll && page.some((a) => known.has(a.activityId))) return;
+    await sleep(delayMs);
+  }
+}
+
+/** The list, then track, laps, weather and zones of every run that lacks them,
+ *  newest first. Reads what is missing from the database, so an import that was
+ *  interrupted goes on where it stopped. Returns how many runs failed. */
 async function runActivities(
-  settings: PlanSettings,
-  _displayName: string,
   aborted: () => boolean,
-  onBundle: (label: string) => Promise<void>,
+  delayMs: number,
+  more: (n: number) => void,
+  tick: (label: string) => Promise<void>,
 ): Promise<number> {
-  const list = await gcGet<ActivitySummary[]>(ep.activities(0, Math.max(50, settings.backfillDays)));
-  await upsertActivities(list);
+  await listActivities(aborted, delayMs);
+  const have = new Map((await db.activityData.toArray()).map((d) => [d.activityId, d.ingestV ?? 1]));
+  const todo = (await getAllRuns()).filter((r) => (have.get(r.activityId) ?? 0) < INGEST_VERSION);
+  more(todo.length);
 
-  const cutoff = Date.now() - settings.backfillDays * 86400000;
-  const runsNeedingData: ActivitySummary[] = [];
-  for (const a of list) {
-    const typeKey = a.activityType?.typeKey ?? "";
-    if (!typeKey.toLowerCase().includes("run")) continue;
-    const start = new Date(String(a.startTimeLocal).replace(" ", "T")).getTime();
-    if (isNaN(start) || start < cutoff) continue;
-    const existing = await db.activityData.get(a.activityId);
-    // re-fetch runs stored by an older ingest version: their series were
-    // shaped differently (v1 dropped each run's final samples)
-    if (!existing || (existing.ingestV ?? 1) < INGEST_VERSION) runsNeedingData.push(a);
-  }
-
-  for (const a of runsNeedingData) {
+  let failed = 0;
+  let inARow = 0;
+  for (const run of todo) {
     if (aborted()) break;
-    const id = a.activityId;
-    const details = await gcGet(ep.activityDetails(id)).catch(() => null);
-    const splits = await gcGet<{ lapDTOs?: LapDTO[] }>(ep.activitySplits(id)).catch(() => null);
-    const weather = await gcGet<ActivityWeather>(ep.activityWeather(id)).catch(() => null);
-    const hrZones = await gcGet<HrTimeInZone[]>(ep.activityHrZones(id)).catch(() => null);
-    await putActivityData(
-      buildActivityData(id, details as Parameters<typeof buildActivityData>[1], splits, weather, hrZones),
-    );
-    await onBundle(`run ${a.startTimeLocal ?? id}`);
+    const id = run.activityId;
+    const label = `run ${run.startTimeLocal ?? id}`;
+    try {
+      const details = await optional(gcGet(ep.activityDetails(id)));
+      const splits = await optional(gcGet<{ lapDTOs?: LapDTO[] }>(ep.activitySplits(id)));
+      const weather = await optional(gcGet<ActivityWeather>(ep.activityWeather(id)));
+      const hrZones = await optional(gcGet<HrTimeInZone[]>(ep.activityHrZones(id)));
+      await putActivityData(
+        buildActivityData(id, details as Parameters<typeof buildActivityData>[1], splits, weather, hrZones),
+      );
+      inARow = 0;
+      await tick(label);
+    } catch (e) {
+      if (e instanceof RateLimitedError || e instanceof AuthExpiredError) throw e;
+      console.warn(`sync failed (${label})`, e);
+      failed++;
+      if (++inARow >= GIVE_UP_AFTER) throw e;
+      await tick(label + " (failed)");
+    }
   }
-  return runsNeedingData.length;
+  return failed;
 }
 
 async function fetchPerDay(metric: string, date: string, displayName: string): Promise<unknown> {
@@ -186,9 +238,9 @@ async function fetchRange(
     case "maxmet":
       return gcGet(ep.maxmet(item.from, item.to));
     case "racePredictions":
-      return gcGet(ep.racePredictionsDaily(displayName, item.from, item.to)).catch(() => null);
+      return optional(gcGet(ep.racePredictionsDaily(displayName, item.from, item.to)));
     case "enduranceScore":
-      return gcGet(ep.enduranceScoreStats(item.from, item.to)).catch(() => null);
+      return optional(gcGet(ep.enduranceScoreStats(item.from, item.to)));
     default:
       return null;
   }

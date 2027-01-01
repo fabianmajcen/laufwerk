@@ -1,31 +1,66 @@
-// The Today tab's daily challenges: one row each, the ring finishes it in one
-// tap. The point of the card is to be the fastest possible "did it", so the
-// row tap that opens the sheet is the secondary path, not the main one.
-import { useState, type Ref } from "react";
+// The Today tab's daily challenges: one row each, with + buttons that log what
+// was just done, or Start for minutes, which opens the timer. The goal is reached by logging, not ticked: a one-tap "all 50"
+// on the ring would quietly put reps in the year total that never happened. Only
+// a once-a-day check, which has nothing to count, is still ticked on its ring.
+import { useEffect, useState, type Ref } from "react";
 import { useDaily } from "../../lib/hooks";
-import { completeChallenge, draftFromPreset, type ChallengeDraft } from "../../lib/db/daily";
+import { addToChallenge, completeChallenge, draftFromPreset, type ChallengeDraft } from "../../lib/db/daily";
 import {
   CHALLENGE_PRESETS,
+  addSteps,
   challengeCss,
   fmtProgress,
   fmtTarget,
   isCheckOnly,
+  isTimed,
   nextFreeColor,
   unitWord,
 } from "../../lib/daily/presets";
 import type { ChallengeToday } from "../../lib/derive/daily";
 import { isoDate } from "../../lib/format";
-import { successBuzz } from "../../lib/haptics";
+import { successBuzz, tapFeedback } from "../../lib/haptics";
 import { ChallengeRing } from "./ChallengeRing";
 import { ChallengeSheet } from "./ChallengeSheet";
 import { ChallengeEditor, type EditorTarget } from "./ChallengeEditor";
-import { BellIcon, FlameIcon, PlusIcon } from "../components/icons";
+import { FlameIcon, PlayIcon, PlusIcon } from "../components/icons";
+import { useGoalTimer } from "../../store/goalTimerStore";
+
+/** how long a tap can be taken back from the card itself */
+const UNDO_MS = 8000;
+
+interface LastTap {
+  id: string;
+  label: string;
+  n: number;
+  /** the day it was logged to, so an undo just after midnight hits that day */
+  date: string;
+  key: number;
+}
 
 // React 19: `ref` is a plain prop, no forwardRef
 export function DailyCard({ onOpenDetail, ref }: { onOpenDetail: () => void; ref?: Ref<HTMLElement> }) {
   const daily = useDaily();
   const [sheetId, setSheetId] = useState<string | null>(null);
   const [editing, setEditing] = useState<EditorTarget | null>(null);
+  const [last, setLast] = useState<LastTap | null>(null);
+
+  useEffect(() => {
+    if (!last) return;
+    const t = setTimeout(() => setLast(null), UNDO_MS);
+    return () => clearTimeout(t);
+  }, [last]);
+
+  const add = (item: ChallengeToday, n: number) => {
+    const date = isoDate(new Date());
+    void addToChallenge(item.challenge.id, date, n);
+    if (!item.done && item.amount + n >= item.target) successBuzz();
+    else tapFeedback();
+    // quick taps on the same goal add up to one undo
+    setLast((p) => {
+      const sum = p && p.id === item.challenge.id && p.date === date ? p.n + n : n;
+      return { id: item.challenge.id, label: `+${sum} ${item.challenge.name}`, n: sum, date, key: Date.now() };
+    });
+  };
 
   if (!daily) return null;
   const sheetItem = daily.items.find((i) => i.challenge.id === sheetId);
@@ -49,7 +84,24 @@ export function DailyCard({ onOpenDetail, ref }: { onOpenDetail: () => void; ref
           <span aria-hidden>›</span>
         </span>
       </button>
-      <h2 className="mb-2 text-[15px] font-medium text-ink-2">{title}</h2>
+      {last ? (
+        // takes the title's place, so nothing below moves under the thumb
+        <div className="mb-2 flex items-center justify-between gap-3 text-[15px] font-medium leading-normal" role="status">
+          <span className="tnum truncate text-ink">{last.label}</span>
+          <button
+            onClick={() => {
+              void addToChallenge(last.id, last.date, -last.n);
+              tapFeedback();
+              setLast(null);
+            }}
+            className="-my-2 -mr-2 shrink-0 px-2 py-2 text-accent active:opacity-70"
+          >
+            Undo
+          </button>
+        </div>
+      ) : (
+        <h2 className="mb-2 text-[15px] font-medium leading-normal text-ink-2">{title}</h2>
+      )}
 
       {daily.total === 0 ? (
         <EmptyPicker
@@ -57,7 +109,7 @@ export function DailyCard({ onOpenDetail, ref }: { onOpenDetail: () => void; ref
           onCustom={() =>
             setEditing({
               mode: "add",
-              draft: { name: "", unit: "reps", target: 10, color: nextFreeColor([]), remindAt: null },
+              draft: { name: "", unit: "reps", target: 10, color: nextFreeColor([]) },
             })
           }
         />
@@ -67,6 +119,7 @@ export function DailyCard({ onOpenDetail, ref }: { onOpenDetail: () => void; ref
             key={item.challenge.id}
             item={item}
             onOpen={() => setSheetId(item.challenge.id)}
+            onAdd={(n) => add(item, n)}
           />
         ))
       )}
@@ -86,14 +139,26 @@ export function DailyCard({ onOpenDetail, ref }: { onOpenDetail: () => void; ref
   );
 }
 
-function ChallengeRow({ item, onOpen }: { item: ChallengeToday; onOpen: () => void }) {
+function ChallengeRow({
+  item,
+  onOpen,
+  onAdd,
+}: {
+  item: ChallengeToday;
+  onOpen: () => void;
+  onAdd: (n: number) => void;
+}) {
   const c = item.challenge;
   const color = challengeCss(c.color);
   const checkOnly = isCheckOnly(c);
+  const timed = isTimed(c);
+  const steps = timed ? [] : addSteps({ ...c, target: item.target });
+  const showTimer = useGoalTimer((s) => s.show);
+  const running = useGoalTimer((s) => s.run?.challengeId === c.id);
   const sub = item.done
     ? checkOnly
       ? "Done"
-      : `${item.amount} ${unitWord(c, item.amount)} done`
+      : `${item.amount} ${unitWord(c, item.amount)}`
     : item.amount > 0
       ? fmtProgress(c, item.amount, item.target)
       : checkOnly
@@ -105,16 +170,16 @@ function ChallengeRow({ item, onOpen }: { item: ChallengeToday; onOpen: () => vo
     <div className="flex items-center gap-3 border-t border-hairline py-2 first:border-t-0">
       <button
         onClick={() => {
-          if (item.done) {
-            // a done ring opens the sheet instead of un-ticking: an accidental
-            // untick is worse than one extra tap to undo on purpose
+          if (item.done || !checkOnly) {
+            // a counted goal fills by logging; and a done ring never un-ticks,
+            // since an accidental untick is worse than one extra tap to undo
             onOpen();
             return;
           }
           void completeChallenge(c.id, isoDate(new Date()));
           successBuzz();
         }}
-        aria-label={item.done ? `${c.name}: done. Open` : `Mark ${c.name} done`}
+        aria-label={item.done ? `${c.name}: done. Open` : checkOnly ? `Mark ${c.name} done` : `Open ${c.name}`}
         className="-m-1.5 shrink-0 rounded-full p-1.5 transition-transform active:scale-90"
       >
         <ChallengeRing color={color} frac={item.amount / Math.max(1, item.target)} done={item.done} />
@@ -122,15 +187,7 @@ function ChallengeRow({ item, onOpen }: { item: ChallengeToday; onOpen: () => vo
       <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left active:opacity-70">
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-[15px] font-medium ${item.done ? "text-ink-2" : ""}`}>{c.name}</span>
-          <span className="flex items-center gap-1.5 text-[12px] text-ink-3">
-            <span className="tnum truncate">{sub}</span>
-            {!item.done && c.remindAt && (
-              <span className="tnum flex shrink-0 items-center gap-0.5" aria-label={`reminder at ${c.remindAt}`}>
-                <BellIcon size={11} />
-                {c.remindAt}
-              </span>
-            )}
-          </span>
+          <span className="tnum block truncate text-[12px] text-ink-3">{sub}</span>
         </span>
         {streak >= 2 && (
           <span
@@ -144,6 +201,33 @@ function ChallengeRow({ item, onOpen }: { item: ChallengeToday; onOpen: () => vo
           </span>
         )}
       </button>
+      {timed && (
+        <button
+          onClick={() => showTimer(c.id)}
+          aria-label={`${c.name} timer`}
+          // as wide as two + buttons, so the column lines up
+          className="flex h-11 w-[98px] shrink-0 items-center justify-center gap-1.5 rounded-xl text-[15px] font-semibold text-ink active:opacity-60"
+          style={{ background: `color-mix(in srgb, ${color} 24%, var(--page))` }}
+        >
+          {!running && <PlayIcon size={13} />}
+          {running ? "Open" : "Start"}
+        </button>
+      )}
+      {steps.length > 0 && (
+        <span className="flex shrink-0 gap-1.5">
+          {steps.map((n) => (
+            <button
+              key={n}
+              onClick={() => onAdd(n)}
+              aria-label={`Add ${n} ${unitWord(c, n)}, ${c.name}`}
+              className="tnum h-11 min-w-[46px] rounded-xl px-1.5 text-[15px] font-semibold text-ink active:opacity-60"
+              style={{ background: `color-mix(in srgb, ${color} 24%, var(--page))` }}
+            >
+              +{n}
+            </button>
+          ))}
+        </span>
+      )}
     </div>
   );
 }
@@ -182,8 +266,8 @@ function EmptyPicker({
         Your own
       </button>
       <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
-        Pick one to start: it gets a ring here, a dot on the week below and on the widget, and a reminder if you
-        want one. Not your thing? Switch it off in Settings.
+        Pick one to start: it gets a ring here, a dot on the week below and on the widget, and is in your
+        morning and evening reminder. Had the app before? Restore your backup in Settings.
       </p>
     </>
   );

@@ -1,6 +1,6 @@
 // Daily-challenge accessors. Same thin-async style as workouts.ts.
-import { db, type ChallengeLogRow, type ChallengeRow } from "./schema";
-import { isLogDone, logId } from "../derive/daily";
+import { db, type ChallengeLogRow, type ChallengePart, type ChallengeRow } from "./schema";
+import { isLogDone, logId, partsOf } from "../derive/daily";
 import { isoDate } from "../format";
 import type { ChallengePreset } from "../daily/presets";
 
@@ -56,25 +56,45 @@ export async function archiveChallenge(id: string): Promise<void> {
   if (row) await db.challenges.put({ ...row, archived: true, updatedAt: Date.now() });
 }
 
+type Source = NonNullable<ChallengeLogRow["source"]>;
+
+export function newUid(): string {
+  return `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** The one way a day's amount changes. Appends a part with the difference, so
+ *  the parts always sum to the amount; a uid seen before is skipped, so filing
+ *  the same native tap twice counts once. */
 async function writeAmount(
   challengeId: string,
   date: string,
-  amount: (prev: ChallengeLogRow | undefined, target: number) => number,
-  source: ChallengeLogRow["source"] = "app",
+  amount: (prev: number, target: number) => number,
+  source: Source = "app",
+  uid: string = newUid(),
+  at: number = Date.now(),
 ): Promise<void> {
   const c = await db.challenges.get(challengeId);
   if (!c) return;
   const id = logId(date, challengeId);
   await db.transaction("rw", db.challengeLogs, async () => {
     const prev = await db.challengeLogs.get(id);
+    if (prev?.parts?.some((p) => p.u === uid)) return;
     const target = prev?.target ?? c.target;
-    const next = Math.max(0, amount(prev, target));
-    if (next === 0) {
-      // nothing done is no row, so "missed" never needs a tombstone
-      await db.challengeLogs.delete(id);
-      return;
-    }
-    await db.challengeLogs.put({ id, date, challengeId, amount: next, target, updatedAt: Date.now(), source });
+    const before = prev?.amount ?? 0;
+    const next = Math.max(0, amount(before, target));
+    if (next === before) return;
+    // a day logged before parts existed: what it held becomes its first part
+    const parts: ChallengePart[] = prev ? partsOf(prev) : [];
+    await db.challengeLogs.put({
+      id,
+      date,
+      challengeId,
+      amount: next,
+      target,
+      updatedAt: Date.now(),
+      source,
+      parts: [...parts, { u: uid, n: next - before, at, src: source }],
+    });
   });
 }
 
@@ -83,18 +103,28 @@ async function writeAmount(
 export async function completeChallenge(
   challengeId: string,
   date: string,
-  source: ChallengeLogRow["source"] = "app",
+  source: Source = "app",
+  uid?: string,
+  at?: number,
 ): Promise<void> {
-  await writeAmount(challengeId, date, (prev, target) => Math.max(prev?.amount ?? 0, target), source);
+  await writeAmount(challengeId, date, (prev, target) => Math.max(prev, target), source, uid, at);
 }
 
-/** A partial log, e.g. +25 of 50 reps. */
-export async function addToChallenge(challengeId: string, date: string, delta: number): Promise<void> {
-  await writeAmount(challengeId, date, (prev) => (prev?.amount ?? 0) + delta);
+/** A + button, e.g. +10 of 50 reps. Goes on counting past the target: the goal
+ *  is a line to cross, the total is the point. Negative takes a tap back. */
+export async function addToChallenge(
+  challengeId: string,
+  date: string,
+  delta: number,
+  source: Source = "app",
+  uid?: string,
+  at?: number,
+): Promise<void> {
+  await writeAmount(challengeId, date, (prev) => prev + delta, source, uid, at);
 }
 
 export async function resetChallengeDay(challengeId: string, date: string): Promise<void> {
-  await db.challengeLogs.delete(logId(date, challengeId));
+  await writeAmount(challengeId, date, () => 0);
 }
 
 /** Flips one day between done and not, for fixing a day you forgot to log. */
@@ -106,5 +136,5 @@ export async function toggleChallengeDay(challengeId: string, date: string): Pro
 
 /** What a preset becomes as a draft, for the add sheet. */
 export function draftFromPreset(p: ChallengePreset): ChallengeDraft {
-  return { name: p.name, unit: p.unit, target: p.target, color: p.color, remindAt: p.remindAt };
+  return { name: p.name, unit: p.unit, target: p.target, color: p.color };
 }

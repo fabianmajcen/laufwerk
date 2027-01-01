@@ -11,12 +11,14 @@ import {
   finishWorkoutSession,
   getActiveWorkoutSession,
   getWorkoutPlan,
+  isStaleSession,
   saveWorkoutSession,
   startWorkoutSession,
 } from "../lib/db/workouts";
 import { isSessionComplete, shouldPromptOnQuit } from "../lib/derive/workout";
 import { cue, primeAudio } from "../lib/workouts/cues";
 import { restOverBuzz, successBuzz, tapFeedback } from "../lib/haptics";
+import { countReps } from "../lib/workouts/goalReps";
 import { useSettings } from "./settingsStore";
 
 interface WorkoutState {
@@ -33,8 +35,11 @@ interface WorkoutState {
   start: (planId: string) => Promise<void>;
   open: () => void;
   minimize: () => void;
-  /** one set (or the second side of a per-side set) done */
-  completeSet: () => void;
+  /** one set (or the second side of a per-side set) done; `reps` for exercises
+   *  counted in reps */
+  completeSet: (reps?: number) => void;
+  /** corrects the reps of the set just logged */
+  adjustLastReps: (delta: number) => void;
   undoSet: () => void;
   skipExercise: () => void;
   jumpTo: (index: number) => void;
@@ -46,9 +51,19 @@ interface WorkoutState {
   finish: (status?: "done" | "partial" | "discarded") => Promise<void>;
   dismissFinished: () => void;
   resolveVerdict: (counts: boolean) => Promise<void>;
+  /** closes the question; it is asked again on the next start */
+  postponeVerdict: () => void;
 }
 
-const persist = (row: WorkoutSessionRow) => void saveWorkoutSession(row).catch(() => {});
+/** Stamps the time into the live copy too: WorkoutRuntime writes that one back
+ *  when the app goes to the background. */
+function persist(row: WorkoutSessionRow) {
+  const session = { ...row, lastAt: Date.now() };
+  useWorkout.setState({ session });
+  void saveWorkoutSession(session).catch((e) => console.error("[workouts] saving failed", e));
+}
+
+let starting = false;
 
 export const useWorkout = create<WorkoutState>((set, get) => ({
   session: null,
@@ -62,9 +77,7 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
     if (!active) return;
     const plan = await getWorkoutPlan(active.planId);
     if (!plan) return; // plan archived out from under it: leave it for the reaper
-    const today = new Date().toISOString().slice(0, 10);
-    const stale = active.date !== today || Date.now() - active.startedAt > 6 * 3600 * 1000;
-    if (stale) {
+    if (isStaleSession(active)) {
       set({ pendingVerdict: active });
       return;
     }
@@ -75,16 +88,27 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
   start: async (planId) => {
     // must run inside the click handler, before any await, or audio stays mute
     primeAudio();
-    const plan = await getWorkoutPlan(planId);
-    if (!plan) return;
-    const session = await startWorkoutSession(planId);
-    set({ session, plan, playerOpen: true, finished: null });
+    // a minimized workout is still running: back into it, never over it
+    if (get().session) {
+      set({ playerOpen: true });
+      return;
+    }
+    if (starting) return; // a double tap
+    starting = true;
+    try {
+      const plan = await getWorkoutPlan(planId);
+      if (!plan) return;
+      const session = await startWorkoutSession(planId);
+      set({ session, plan, playerOpen: true, finished: null });
+    } finally {
+      starting = false;
+    }
   },
 
   open: () => set({ playerOpen: true }),
   minimize: () => set({ playerOpen: false }),
 
-  completeSet: () => {
+  completeSet: (reps) => {
     const { session, plan } = get();
     if (!session || !plan) return;
     primeAudio(); // re-unlock after a backgrounding, still inside the gesture
@@ -102,6 +126,7 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
 
     const done = (session.progress[step.id] ?? 0) + 1;
     const progress = { ...session.progress, [step.id]: done };
+    const counted = step.kind === "reps" && reps != null && reps > 0;
     // doing a set on a skipped exercise un-skips it: recovering from a
     // mis-tapped skip should just be a matter of doing the work
     const skipped = (session.skipped ?? []).filter((id) => id !== step.id);
@@ -118,14 +143,39 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
       holdStartedAt: null,
       restEndsAt: rest > 0 ? Date.now() + rest * 1000 : null,
       restCuedAt: null,
+      reps: counted ? { ...session.reps, [step.id]: [...(session.reps?.[step.id] ?? []), reps] } : session.reps,
+      lastSetId: counted ? step.id : null,
     };
     set({ session: next });
     persist(next);
+    if (counted) countReps(step, session.date, reps);
+  },
+
+  adjustLastReps: (delta) => {
+    const { session, plan } = get();
+    const id = session?.lastSetId;
+    const step = plan?.exercises.find((e) => e.id === id);
+    const list = id ? session?.reps?.[id] : undefined;
+    if (!session || !step || !list?.length) return;
+    const was = list[list.length - 1];
+    const now = Math.max(1, was + delta);
+    if (now === was) return;
+    const next = { ...session, reps: { ...session.reps, [step.id]: [...list.slice(0, -1), now] } };
+    set({ session: next });
+    persist(next);
+    countReps(step, session.date, now - was);
   },
 
   undoSet: () => {
     const { session, plan } = get();
     if (!session || !plan) return;
+    // only the first side is in: take that back, not the whole set before it
+    if (session.halfSet) {
+      const next = { ...session, halfSet: false };
+      set({ session: next });
+      persist(next);
+      return;
+    }
     // undo applies to the exercise we are on, or the previous one if we just
     // advanced off the end of it
     let idx = session.cursor ?? 0;
@@ -135,9 +185,16 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
       step = plan.exercises[idx];
     }
     if (!step) return;
-    const done = Math.max(0, (session.progress[step.id] ?? 0) - 1);
+    const sets = session.progress[step.id] ?? 0;
+    if (sets === 0) return;
+    const done = sets - 1;
+    // a set may have no reps (logged before they were counted)
+    const list = session.reps?.[step.id] ?? [];
+    const undone = list.length === sets ? list[sets - 1] : 0;
     const next: WorkoutSessionRow = {
       ...session,
+      reps: undone ? { ...session.reps, [step.id]: list.slice(0, -1) } : session.reps,
+      lastSetId: null,
       progress: { ...session.progress, [step.id]: done },
       cursor: idx,
       halfSet: false,
@@ -147,6 +204,7 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
     };
     set({ session: next });
     persist(next);
+    countReps(step, session.date, -undone);
   },
 
   skipExercise: () => {
@@ -204,7 +262,7 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
   addRest: (sec) => {
     const { session } = get();
     if (!session?.restEndsAt) return;
-    const next = { ...session, restEndsAt: session.restEndsAt + sec * 1000, restCuedAt: null };
+    const next = { ...session, restEndsAt: Math.max(Date.now(), session.restEndsAt) + sec * 1000, restCuedAt: null };
     set({ session: next });
     persist(next);
   },
@@ -252,9 +310,12 @@ export const useWorkout = create<WorkoutState>((set, get) => ({
   resolveVerdict: async (counts) => {
     const { pendingVerdict } = get();
     if (!pendingVerdict) return;
-    await finishWorkoutSession(pendingVerdict.id, counts ? "partial" : "discarded");
+    const p = pendingVerdict;
+    await finishWorkoutSession(p.id, counts ? "partial" : "discarded", p.lastAt ?? p.startedAt);
     set({ pendingVerdict: null });
   },
+
+  postponeVerdict: () => set({ pendingVerdict: null }),
 }));
 
 // Dev-only handle so the rest timer can be driven without waiting out real

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ACTIVITIES_DIR = join(here, "..", "..", "activities");
-const OUT_DIR = join(here, "..", "public", "fixtures");
+const OUT_DIR = join(here, "..", "fixtures");
 
 const MAX_SERIES_POINTS = 600;
 const MAX_POLYLINE_POINTS = 500;
@@ -109,4 +109,4 @@ for (const folder of readdirSync(ACTIVITIES_DIR)) {
 
 summaries.sort((a, b) => String(a.startTimeLocal).localeCompare(String(b.startTimeLocal)));
 writeFileSync(join(OUT_DIR, "activities.json"), JSON.stringify(summaries));
-console.log(`wrote ${summaries.length} activity summaries -> public/fixtures/`);
+console.log(`wrote ${summaries.length} activity summaries -> fixtures/`);

@@ -45,6 +45,9 @@ export async function gcRequest(req: GcRequest): Promise<GcResponse> {
     const res = await CapacitorHttp.request({
       url: req.url,
       method,
+      // without these a stalled connection hangs the sync until the app is killed
+      connectTimeout: 20_000,
+      readTimeout: 45_000,
       headers: {
         ...GARMIN_HEADERS,
         Accept: "application/json",

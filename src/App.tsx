@@ -20,9 +20,11 @@ import { WorkoutPlayer } from "./ui/workout/WorkoutPlayer";
 import { WorkoutMiniBar } from "./ui/workout/WorkoutMiniBar";
 import { WorkoutFinishedSheet, StaleSessionSheet } from "./ui/workout/WorkoutSheets";
 import { NativeBridge } from "./ui/NativeBridge";
+import { GoalTimerBar, GoalTimerRuntime, GoalTimerScreen } from "./ui/daily/GoalTimer";
 import { isMockMode } from "./dev/mockSync";
 import { isSyncRunning, syncNow } from "./lib/sync/engine";
 import { popBack, useBackHandler } from "./lib/backstack";
+import { startBackups } from "./lib/backup";
 import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 
@@ -70,6 +72,8 @@ export default function App() {
         .catch(() => {});
     }
   }, [theme]);
+
+  useEffect(() => startBackups(), []);
 
   // restore auth state on boot; in browser dev (non-mock) auto-bootstrap from
   // the PC token cache via the dev-only /dev-tokens endpoint
@@ -144,6 +148,7 @@ export default function App() {
       {/* headless: owns the rest alarm, cues and wake lock for as long as a
           session exists, so they keep working while the player is minimized */}
       {workoutSession && <WorkoutRuntime />}
+      <GoalTimerRuntime />
 
       {playerOpen && workoutSession ? (
         // outside PullToSync on purpose: a downward swipe between sets must not
@@ -166,11 +171,13 @@ export default function App() {
       )}
 
       {workoutSession && !playerOpen && <WorkoutMiniBar />}
+      {!playerOpen && <GoalTimerBar />}
       {!settingsOpen && !playerOpen && (
         <TabBar active={shownTab} onChange={setTab} hidden={workoutsOn ? [] : ["training"]} />
       )}
       <WorkoutFinishedSheet />
       <StaleSessionSheet />
+      <GoalTimerScreen />
     </div>
   );
 }

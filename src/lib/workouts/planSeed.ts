@@ -1,7 +1,7 @@
 // His calisthenics plan as data, transcribed from Documents\Garmin\cali_training_plan.md.
 //
 // A TS constant rather than JSON in public/: it is type-checked at build time,
-// needs no fetch on first boot, and public/fixtures is mock-mode territory while
+// needs no fetch on first boot, and fixtures/ is mock-mode territory while
 // this has to exist in production.
 //
 // Numbers here are ORIENTATION, which is his own framing ("Numbers below are

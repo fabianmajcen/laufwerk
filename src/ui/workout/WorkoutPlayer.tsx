@@ -6,7 +6,9 @@
 // the common case (glance at something) to guard the rare one. Quitting is the
 // explicit End button.
 import { useCallback, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useWorkout, stepAt } from "../../store/workoutStore";
+import { getLastReps } from "../../lib/db/workouts";
 import { useSettings } from "../../store/settingsStore";
 import { useBackHandler } from "../../lib/backstack";
 import { isSessionComplete, sessionProgress, setsDone } from "../../lib/derive/workout";
@@ -31,6 +33,9 @@ export function WorkoutPlayer() {
 
   // elapsed ticks once a second; cheap and only while the player is open
   const now = useNow(session != null, 1000);
+
+  const stepId = session && plan ? stepAt(plan, session)?.id : undefined;
+  const lastReps = useLiveQuery(async () => (stepId ? getLastReps(stepId) : undefined), [stepId]);
 
   if (!session || !plan) return null;
 
@@ -81,7 +86,7 @@ export function WorkoutPlayer() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto py-3">
-        <StepList plan={plan} session={session} onJump={store.getState().jumpTo} />
+        <StepList plan={plan} session={session} lastReps={lastReps} onJump={store.getState().jumpTo} />
       </div>
 
       <div
@@ -97,6 +102,9 @@ export function WorkoutPlayer() {
           session={session}
           allDone={allDone}
           onSetDone={store.getState().completeSet}
+          onAdjustReps={store.getState().adjustLastReps}
+          restOf={plan.exercises.find((e) => e.id === session.lastSetId)}
+          lastReps={lastReps}
           onStartHold={store.getState().startHold}
           onStopHold={store.getState().stopHold}
           onMore={() => setMoreOpen(true)}
@@ -148,7 +156,7 @@ export function WorkoutPlayer() {
           onClose={() => setEndOpen(false)}
         >
           {setsDone(session) > 0 && (
-            <SheetButton tone="primary" onClick={() => void store.getState().finish("partial")}>
+            <SheetButton tone="primary" onClick={() => void store.getState().finish()}>
               Count it
             </SheetButton>
           )}

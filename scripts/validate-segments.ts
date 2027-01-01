@@ -8,7 +8,7 @@ import { findSegmentCluster, computeSegmentStats } from "../src/lib/derive/segme
 import type { ActivityData } from "../src/lib/garmin/types";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FIXTURES = join(here, "..", "public", "fixtures", "activityData");
+const FIXTURES = join(here, "..", "fixtures", "activityData");
 const expected = JSON.parse(readFileSync(join(here, "expected-segments.json"), "utf-8"));
 
 const datas: ActivityData[] = readdirSync(FIXTURES).map((f) =>

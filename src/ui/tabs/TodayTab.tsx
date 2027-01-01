@@ -4,6 +4,7 @@ import { SubScreen } from "../components/SubScreen";
 import { WeekStrip } from "../components/WeekStrip";
 import { DailyMetricDetail, type DailyMetric } from "../screens/DailyMetricDetail";
 import { DailyCard } from "../daily/DailyCard";
+import { BackupBanner } from "../components/BackupCard";
 import { DailyScreen } from "../daily/DailyScreen";
 import { useBackHandler } from "../../lib/backstack";
 import { useScrollMemory } from "../../lib/scrollMemory";
@@ -82,6 +83,7 @@ export function TodayTab({ onOpenSettings }: { onOpenSettings?: () => void }) {
       />
 
       <SyncErrorBanner />
+      <BackupBanner />
 
       <Card kicker="Should I train?">
         {fab && fab.score != null ? (

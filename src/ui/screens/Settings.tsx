@@ -5,17 +5,15 @@ import { useSync } from "../../store/syncStore";
 import { bootstrapFromJson, clearTokens } from "../../lib/garmin/auth";
 import { getDisplayName } from "../../lib/garmin/client";
 import { abortSync, syncNow } from "../../lib/sync/engine";
-import { exportBackup } from "../../lib/export";
+import { BackupCard } from "../components/BackupCard";
+import { backupNow, backupsAvailable } from "../../lib/backup";
+import { clearGarminData } from "../../lib/db/repo";
 import { APP_VERSION, isUpdaterConfigured } from "../../lib/updater";
 import { db } from "../../lib/db/schema";
-import { importWorkouts } from "../../lib/db/workouts";
-import { useChallenges } from "../../lib/hooks";
 import { openReminderSettings, remindersAvailable, sendTestReminder } from "../../lib/reminders";
 import { remindersBlocked, useReminderStatus } from "../../lib/reminderStatus";
 
 export function Settings({ onBack }: { onBack: () => void }) {
-  const [importing, setImporting] = useState(false);
-  const [importText, setImportText] = useState("");
   const settings = useSettings();
   const sync = useSync();
 
@@ -49,8 +47,8 @@ export function Settings({ onBack }: { onBack: () => void }) {
           ))}
         </div>
         <p className="mt-2 text-[12px] text-ink-3">
-          How far back the first sync reaches. Wellness data costs ~5 requests per day of history, so 90 days
-          is the polite default.
+          For sleep, stress and HRV, which cost about 5 requests per day, so 90 days is the polite default. Your
+          runs are always loaded completely, back to the first one.
         </p>
       </Card>
 
@@ -152,74 +150,25 @@ export function Settings({ onBack }: { onBack: () => void }) {
         </Card>
       )}
 
+      <BackupCard />
+
       <UpdateCard />
 
       <Card kicker="Data" title="Local cache">
         <button
-          onClick={() => exportBackup().catch((e) => alert(`Export failed: ${e}`))}
-          className="mb-2 w-full rounded-lg bg-page py-2 text-[13px] text-ink-2"
-        >
-          Export everything as JSON
-        </button>
-        <button
           onClick={async () => {
-            if (!confirm("Delete the synced Garmin data? Your workout plans, logged sessions and schedule are kept, and the Garmin data re-syncs.")) return;
-            // deliberately does NOT touch workoutPlans / workoutSessions /
-            // schedule: that data is his own and cannot be re-synced
-            await Promise.all([
-              db.activities.clear(),
-              db.activityData.clear(),
-              db.wellness.clear(),
-              db.ranges.clear(),
-              db.syncState.clear(),
-              db.kv.clear(),
-            ]);
+            if (!confirm("Delete the synced Garmin data? Workouts, daily goals and the schedule are kept, and the Garmin data syncs again.")) return;
+            await clearGarminData();
           }}
           className="w-full rounded-lg bg-page py-2 text-[13px] text-status-serious"
         >
           Clear synced Garmin data
         </button>
         <button
-          onClick={() => setImporting((v) => !v)}
-          className="mt-2 w-full rounded-lg bg-page py-2 text-[13px] text-ink-2"
-        >
-          Restore workouts and challenges from a backup
-        </button>
-        {importing && (
-          <div className="mt-2">
-            <textarea
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              placeholder="Paste the contents of a laufwerk-backup JSON file"
-              rows={4}
-              className="w-full rounded-lg bg-page p-2 text-[12px] text-ink placeholder:text-ink-3"
-            />
-            <button
-              onClick={async () => {
-                try {
-                  const n = await importWorkouts(importText);
-                  setImportText("");
-                  setImporting(false);
-                  alert(
-                    `Restored ${n.plans} plans, ${n.sessions} sessions, ${n.schedule} scheduled days, ${n.challenges} challenges and ${n.challengeLogs} challenge days.`,
-                  );
-                } catch (e) {
-                  alert(`Restore failed: ${e instanceof Error ? e.message : e}`);
-                }
-              }}
-              className="mt-1 w-full rounded-lg bg-page py-2 text-[13px] text-accent"
-            >
-              Restore
-            </button>
-            <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
-              Merges by id, so nothing newer gets deleted. Only workouts, the schedule and daily challenges are read:
-              Garmin data is left alone because it re-syncs on its own.
-            </p>
-          </div>
-        )}
-        <button
           onClick={async () => {
             if (!confirm("Delete every logged workout session and the schedule? Your A/B/C plans stay. This cannot be undone: workout history never came from Garmin, so it cannot be re-synced.")) return;
+            // the way back, if it was a mistake
+            if (backupsAvailable) await backupNow().catch(() => {});
             await Promise.all([db.workoutSessions.clear(), db.schedule.clear()]);
           }}
           className="mt-2 w-full rounded-lg bg-page py-2 text-[13px] text-status-serious"
@@ -228,8 +177,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
         </button>
         <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
           Laufwerk talks directly to Garmin's (unofficial) Connect API from this phone and keeps everything in a
-          local cache. Nothing leaves the device. Workouts and daily challenges are yours alone: they never came
-          from Garmin, so the JSON export is their only backup. {sync.lastSyncAt ? `Last sync ${new Date(sync.lastSyncAt).toLocaleString("en-GB")}.` : ""}
+          local cache. {sync.lastSyncAt ? `Last sync ${new Date(sync.lastSyncAt).toLocaleString("en-GB")}.` : ""}
         </p>
       </Card>
     </div>
@@ -238,10 +186,9 @@ export function Settings({ onBack }: { onBack: () => void }) {
 
 function RemindersCard() {
   const settings = useSettings();
-  const challenges = useChallenges();
   const { status, fix } = useReminderStatus();
   const [testState, setTestState] = useState<"idle" | "sent" | "error">("idle");
-  const timed = settings.features.daily ? (challenges ?? []).filter((c) => c.remindAt) : [];
+  const r = settings.reminders;
 
   if (!remindersAvailable) {
     return (
@@ -271,34 +218,33 @@ function RemindersCard() {
         {status && !blocked && <span className="text-[14px] text-status-good">✓</span>}
       </div>
 
-      {settings.features.daily && (
-        <p className="mb-2 text-[12px] leading-relaxed text-ink-3">
-          {timed.length
-            ? `Daily challenges: ${timed.map((c) => `${c.name} at ${c.remindAt}`).join(", ")}. Change the time on the challenge itself.`
-            : "No daily challenge has a reminder yet. Set a time on any challenge."}
-        </p>
-      )}
-
-      <SettingToggle
-        label={settings.features.workouts ? "Planned run or workout" : "Planned run"}
-        note="A heads-up on the days your week has one planned"
-        value={settings.reminders.planned}
-        onChange={(v) => {
-          settings.setReminders({ planned: v });
-          if (v) void fix();
-        }}
+      <TimedToggle
+        label="Morning"
+        note="All your daily goals, with their buttons"
+        on={r.morning}
+        at={r.morningAt}
+        onChange={(morning, morningAt) => settings.setReminders({ morning, morningAt })}
       />
-      {settings.reminders.planned && (
-        <div className="flex items-center justify-between py-1 text-[14px]">
-          <span className="text-ink-2">At</span>
-          <input
-            type="time"
-            value={settings.reminders.plannedAt}
-            onChange={(e) => e.target.value && settings.setReminders({ plannedAt: e.target.value })}
-            className="tnum h-9 w-[96px] rounded-lg bg-page px-2 text-center text-[15px] font-semibold text-ink"
-          />
-        </div>
-      )}
+      <TimedToggle
+        label="Evening"
+        note="Only while a goal is still open"
+        on={r.evening}
+        at={r.eveningAt}
+        onChange={(evening, eveningAt) => settings.setReminders({ evening, eveningAt })}
+      />
+      <TimedToggle
+        label="Sunday summary"
+        note="What your week added up to"
+        on={r.sunday}
+        at={r.sundayAt}
+        onChange={(sunday, sundayAt) => settings.setReminders({ sunday, sundayAt })}
+      />
+      <SettingToggle
+        label={settings.features.workouts ? "Mention a planned run or workout" : "Mention a planned run"}
+        note="In the morning reminder"
+        value={r.planned}
+        onChange={(planned) => settings.setReminders({ planned })}
+      />
 
       <button
         onClick={async () => {
@@ -502,6 +448,36 @@ function UpdateCard() {
         </>
       )}
     </Card>
+  );
+}
+
+function TimedToggle({
+  label,
+  note,
+  on,
+  at,
+  onChange,
+}: {
+  label: string;
+  note: string;
+  on: boolean;
+  at: string;
+  onChange: (on: boolean, at: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="min-w-0 flex-1">
+        <SettingToggle label={label} note={note} value={on} onChange={(v) => onChange(v, at)} />
+      </div>
+      <input
+        type="time"
+        value={at}
+        disabled={!on}
+        aria-label={`${label} time`}
+        onChange={(e) => e.target.value && onChange(on, e.target.value)}
+        className="tnum h-9 w-[116px] shrink-0 rounded-lg bg-page px-2 text-center text-[15px] font-semibold text-ink disabled:opacity-30"
+      />
+    </div>
   );
 }
 

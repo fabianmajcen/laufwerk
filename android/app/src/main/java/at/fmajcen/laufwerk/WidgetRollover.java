@@ -12,8 +12,8 @@ import org.json.JSONObject;
  * not been opened yet it still describes yesterday: yesterday ringed as today,
  * yesterday's ticks shown as today's. For a daily-challenge widget that is the
  * one moment it must be right. So the widget moves "today" itself, opens the
- * new day's challenges, starts a blank week on a Monday, and lays any Done
- * taps from notifications on top (DailyReminders keeps those).
+ * new day's challenges, starts a blank week on a Monday, and lays the taps from
+ * notifications and the + widget on top (DailyReminders keeps those).
  */
 final class WidgetRollover {
 
@@ -86,19 +86,22 @@ final class WidgetRollover {
             put(data, "date", today);
         }
 
-        // Done taps from notifications, on any day of the week on screen
+        // native taps the app has not filed, on any day of the week on screen;
+        // an undo can also take a day back below its goal
         if (n > 0) {
-            JSONObject nd = DailyReminders.nativeDone(ctx);
-            for (int i = 0; i < 7; i++) {
-                JSONArray ids = nd.optJSONArray(DailyReminders.addDays(weekStart, i));
-                JSONObject day = days.optJSONObject(i);
-                if (ids == null || day == null) continue;
-                JSONArray dd = day.optJSONArray("dd");
-                for (int k = 0; k < n; k++) {
-                    JSONObject it = items.optJSONObject(k);
-                    if (it == null || !DailyReminders.containsString(ids, it.optString("id"))) continue;
-                    if (dd != null && k < dd.length()) put(dd, k, 1);
-                    if (day.optBoolean("t", false)) put(it, "done", true);
+            for (boolean yes : new boolean[]{true, false}) {
+                JSONObject byDate = DailyReminders.overlay(ctx, yes);
+                for (int i = 0; i < 7; i++) {
+                    JSONArray ids = byDate.optJSONArray(DailyReminders.addDays(weekStart, i));
+                    JSONObject day = days.optJSONObject(i);
+                    if (ids == null || day == null) continue;
+                    JSONArray dd = day.optJSONArray("dd");
+                    for (int k = 0; k < n; k++) {
+                        JSONObject it = items.optJSONObject(k);
+                        if (it == null || !DailyReminders.containsString(ids, it.optString("id"))) continue;
+                        if (dd != null && k < dd.length()) put(dd, k, yes ? 1 : 0);
+                        if (day.optBoolean("t", false)) put(it, "done", yes);
+                    }
                 }
             }
             int done = 0;

@@ -15,8 +15,8 @@ import { parseGarminLocal } from "../src/lib/format";
 import type { ActivityData, ActivitySummary } from "../src/lib/garmin/types";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FIXTURES = join(here, "..", "public", "fixtures");
-const expected = JSON.parse(readFileSync(join(here, "expected.json"), "utf-8"));
+const FIXTURES = join(here, "..", "fixtures");
+const expected = JSON.parse(readFileSync(join(FIXTURES, "expected.json"), "utf-8"));
 
 const activities: ActivitySummary[] = JSON.parse(readFileSync(join(FIXTURES, "activities.json"), "utf-8"));
 const dataById = new Map<string, ActivityData>();

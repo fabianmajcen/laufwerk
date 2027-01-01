@@ -36,16 +36,14 @@ export interface ChallengePreset {
   unit: ChallengeUnit;
   target: number;
   color: string;
-  remindAt: string | null;
 }
 
-/** Offered first in the add flow. Push-ups carry a morning reminder because
- *  that is the whole point of them: done first thing, before the day starts. */
+/** Offered first in the add flow. */
 export const CHALLENGE_PRESETS: ChallengePreset[] = [
-  { id: "pushups", name: "Push-ups", unit: "reps", target: 50, color: "rose", remindAt: "07:30" },
-  { id: "handstand", name: "Handstand practice", unit: "times", target: 1, color: "amber", remindAt: null },
-  { id: "pullups", name: "Pull-ups", unit: "reps", target: 20, color: "teal", remindAt: null },
-  { id: "meditation", name: "Meditation", unit: "min", target: 10, color: "violet", remindAt: null },
+  { id: "pushups", name: "Push-ups", unit: "reps", target: 50, color: "rose" },
+  { id: "handstand", name: "Handstand practice", unit: "times", target: 1, color: "amber" },
+  { id: "pullups", name: "Pull-ups", unit: "reps", target: 20, color: "teal" },
+  { id: "meditation", name: "Meditation", unit: "min", target: 10, color: "violet" },
 ];
 
 export const UNIT_OPTIONS: { unit: ChallengeUnit; label: string }[] = [
@@ -79,6 +77,12 @@ export function isCheckOnly(c: Pick<ChallengeRow, "unit" | "target">): boolean {
   return c.unit === "times" && c.target === 1;
 }
 
+/** Goals in minutes get the timer instead of + buttons, and are not on the
+ *  + widget: that is for what is logged bit by bit through the day. */
+export function isTimed(c: Pick<ChallengeRow, "unit">): boolean {
+  return c.unit === "min";
+}
+
 /** "50 reps", "10 min", "once", "3 times". */
 export function fmtTarget(c: Pick<ChallengeRow, "unit" | "unitLabel" | "target">): string {
   if (isCheckOnly(c)) return "once a day";
@@ -101,12 +105,21 @@ function niceAtLeast(n: number): number {
   return NICE.find((v) => v >= n) ?? Math.round(n);
 }
 
-/** Quick-add steps for a partial log: roughly a tenth, a fifth and a half of
- *  the target, snapped to friendly numbers (50 reps -> +5 +10 +25). */
-export function quickSteps(c: Pick<ChallengeRow, "unit" | "target">): number[] {
+/** The two + buttons when none were chosen: about a fifth and two fifths of the
+ *  target, snapped to friendly numbers (50 reps -> +10 +20, 20 -> +5 +10).
+ *  Minutes and seconds come in longer sittings: half and all of it. */
+export function defaultSteps(c: Pick<ChallengeRow, "unit" | "target">): number[] {
   if (c.unit === "times") return c.target > 1 ? [1] : [];
-  const out = [c.target / 10, c.target / 5, c.target / 2].map((v) => niceAtLeast(Math.max(1, v)));
-  return [...new Set(out)].filter((v) => v < c.target);
+  const parts = c.unit === "min" || c.unit === "sec" ? [c.target / 2, c.target] : [c.target / 5, c.target / 2.5];
+  return [...new Set(parts.map((v) => niceAtLeast(Math.max(1, v))))];
+}
+
+/** What the + buttons add, everywhere: the card, the sheet, the notification
+ *  and the widget. Empty for a once-a-day check, which is ticked, not counted. */
+export function addSteps(c: Pick<ChallengeRow, "unit" | "target" | "steps">): number[] {
+  if (isCheckOnly(c)) return [];
+  const own = (c.steps ?? []).filter((n) => Number.isInteger(n) && n > 0);
+  return own.length ? [...new Set(own)].sort((a, b) => a - b).slice(0, 2) : defaultSteps(c);
 }
 
 /** "HH:MM" in, minutes after midnight out; null for anything unparseable. */

@@ -13,8 +13,9 @@ const MAX_SERIES_POINTS = 600;
 const MAX_POLYLINE_POINTS = 500;
 
 /** Bump when series/polyline shaping changes; cached runs below this are
- *  re-fetched on the next sync. v2: decimation keeps the final sample. */
-export const INGEST_VERSION = 2;
+ *  re-fetched on the next sync. v2: decimation keeps the final sample. v3: runs
+ *  stored incomplete after a failed request are fetched once more. */
+export const INGEST_VERSION = 3;
 
 // metricDescriptors key -> series field (mirror of scripts/make-fixtures.mjs)
 const METRIC_FIELDS: Record<string, keyof ActivitySeries> = {

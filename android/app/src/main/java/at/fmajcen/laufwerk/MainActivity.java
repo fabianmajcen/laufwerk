@@ -78,5 +78,6 @@ public class MainActivity extends BridgeActivity {
         // the web app refreshed its widget snapshot while in the foreground;
         // push it to any home-screen widgets as we leave
         ReadinessWidget.refreshAll(this);
+        LogWidget.refreshAll(this);
     }
 }

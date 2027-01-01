@@ -6,7 +6,8 @@ import android.content.Intent;
 
 /**
  * Every way into the reminder system from outside the app: the alarm itself,
- * the notification's Done and Snooze buttons, and the system broadcasts after
+ * the end of a goal timer,
+ * the buttons on notifications and the + widget, and the system broadcasts after
  * which alarms are gone or wrong (reboot, an app update, a clock or time zone
  * change; the alarm is wall-clock based, so the last two move "07:30").
  *
@@ -26,7 +27,20 @@ public class ReminderReceiver extends BroadcastReceiver {
             case DailyReminders.ACTION_DONE:
                 DailyReminders.markDone(context,
                         intent.getStringExtra(DailyReminders.EXTRA_ID),
-                        intent.getStringExtra(DailyReminders.EXTRA_DATE));
+                        intent.getStringExtra(DailyReminders.EXTRA_DATE),
+                        intent.getStringExtra(DailyReminders.EXTRA_SRC));
+                break;
+            case DailyReminders.ACTION_ADD:
+                DailyReminders.add(context,
+                        intent.getStringExtra(DailyReminders.EXTRA_ID),
+                        intent.getIntExtra(DailyReminders.EXTRA_N, 0),
+                        intent.getStringExtra(DailyReminders.EXTRA_SRC));
+                break;
+            case DailyReminders.ACTION_UNDO:
+                DailyReminders.undo(context);
+                break;
+            case GoalTimer.ACTION_END:
+                GoalTimer.onEnd(context, intent.getStringExtra(GoalTimer.EXTRA_UID), goAsync());
                 break;
             case DailyReminders.ACTION_SNOOZE:
                 DailyReminders.snooze(context,
@@ -37,6 +51,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                 // BOOT_COMPLETED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED
                 DailyReminders.rearm(context);
                 ReadinessWidget.refreshAll(context);
+                LogWidget.refreshAll(context);
                 break;
         }
     }

@@ -39,6 +39,110 @@ challenges instead of workouts.
   on resume. `useDaily` and `useTrainingWeek` depend on it, and every log write reads
   the date at tap time, so a sheet left open past midnight cannot log into yesterday.
 
+## 2027-01-01: logging with + buttons
+
+Asked for: tracking matters more than hitting the goal; +10 / +20 buttons in the
+notification, the widget and the app; the goal is reached passively by logging.
+This section overrides the older text where they differ.
+
+- **Steps**: `ChallengeRow.steps` (two numbers, editable under "+ buttons"); absent =
+  derived by `addSteps()` (50 -> +10 +20, 20 -> +5 +10, 10 min -> +5 +10). One helper for
+  card, sheet, notification and widget.
+- **Card**: + buttons on every counted row, still there after the goal is met. The ring
+  no longer completes a counted goal in one tap (that would put reps in the totals that
+  never happened); it opens the sheet, which has "Other" and "All 50 reps done". A
+  once-a-day check is still ticked on its ring. The title line offers Undo for 8 s.
+- **Parts**: `ChallengeLogRow.parts` is an append-only list of taps with unique ids that
+  always sums to `amount`; an undo is a negative part, so a row can now hold 0. Not
+  indexed, so still Dexie v3. Meant to be what phone and tablet merge later.
+- **Native taps**: `pending` entries have ids and an optional `n`. The app reads them
+  (`pendingTaps`), files them, then acknowledges (`ackTaps`); only that removes them.
+  The config carries `amounts` and `filed`, so native amounts are right in any order of
+  config and acknowledgement. `nativeDone` is gone: done is computed from amounts.
+- **Notification**: +a, +b, Snooze for counted goals (Android shows three at most), Done and
+  Snooze for a check. A + updates the same notification silently until the goal is met. A +
+  counts for the day it is tapped; Done for the day the reminder was about.
+- **LogWidget** ("Laufwerk + buttons"): real views, one row per goal, as many as fit; Undo
+  for 30 min. Reads DailyReminders, not the widget snapshot.
+- **Daily screen**: year total per counted goal.
+
+Verified in the browser (360 px, both themes) and, for the native logic, in plain Java
+against stand-in Android classes (26 checks: both orders of config and acknowledgement,
+new day, upgrade from v0.2.55 data, undo).
+
+Compiled by Gradle without changes, and tested on the Android 15 emulator (installed
+over v0.2.54, data kept), with the process killed before each tap and also with the app
+alive in the background:
+
+- notification +a / +b (count updates, gone once the goal is met), Done, Snooze;
+- LogWidget added through the Pixel launcher: +, Undo, Done, one-row size, tap opens Today;
+- taps made while closed are filed once on the next start, each on its own day;
+- midnight rollover; a + on yesterday's reminder counts for the new day; reboot.
+
+**Open reminders follow the count** (`syncReminder`): logging in the app, on the widget or
+its Undo updates the one in the shade, silently, and midnight sets it back to zero. Only if
+it is still there: one that was swiped away stays away. Checks are left alone, their Done
+belongs to the day they were posted.
+
+### Morning, evening, Sunday (replaces one reminder per goal)
+
+His wish: one reminder in the morning and one in the evening, each with ALL goals in it, and a
+Sunday summary. This overrides the "Notifications" section below where they differ.
+
+- **Settings, Reminders**: three times (07:30, 20:30, Sunday 19:00), each can be off.
+  `remindAt` on a goal is no longer read. A planned run is mentioned in the morning one, the
+  separate notification for it is gone.
+- **Own layout** (`notif_goals.xml`, one `notif_goal_row.xml` per goal): Android allows three
+  buttons on a normal notification, so + / Timer / Done are real views. Open goals first. Six rows
+  fit; with more, five and "N more in the app". Collapsed it is one line of text.
+- One notification (id 997), updated silently, gone when all goals are met, cancelled at midnight.
+  It is not posted when nothing is open. Snooze is for the whole list.
+- **During a goal timer** nothing is posted: it comes one minute after the gong.
+- **Sunday summary** (`postWeek`): the app's sums as of its last start (`config.week`) plus the taps
+  since. Runs are as of the last Garmin sync.
+
+### Backup and restore
+
+He lost all his numbers in another app after an update. This must not happen here.
+
+- `lib/backup.ts`: weekly, before each in-app update, and after a new version first starts. His own
+  data only, read back after writing, into **Documents/Laufwerk**, which survives an uninstall.
+  Keeps 12, plus any older one that is bigger than the newest. Fails loudly (banner on Today).
+- After a reinstall Android does not let the app see or overwrite its old files. Restore therefore
+  goes through the file picker, and a second backup on the same day gets a time in its name.
+- `lib/db/restore.ts`: merges, never overwrites anything newer. Days merge by tap id
+  (`mergeLogs`, also what the tablet needs). One transaction. Reads the old big exports too.
+- The old "export everything" is gone: it was mostly Garmin data, which syncs again.
+- Not covered: losing the phone. "Send a copy" (Drive) is by hand.
+
+### Two kinds of goals, and the goal timer
+
+His split: goals filled bit by bit through the day (reps), and small ones done in one go.
+
+- **+ widget**: only goals with + buttons. Checks and minutes are left out (empty `steps` in
+  the config). It says "All reps done today", since other goals may still be open.
+- **Minutes (`isTimed`) have a timer**: Start on the card, "Start the timer" in the sheet,
+  Timer / Done / Snooze in the reminder (`laufwerk.open = timer:<id>`). Any goal in minutes
+  gets it, not only meditation. The sheet still has + buttons for time without the timer.
+- **Screen** (`ui/daily/GoalTimer.tsx`, `store/goalTimerStore.ts`): length (last one used), clock,
+  end early with the whole minutes counted or not. Closed while running it leaves a strip above
+  the tab bar. The session is kept in localStorage.
+- **The end is native** (`GoalTimer.java`): one `setAlarmClock` alarm plays `public/gong.wav` from
+  the APK assets at the **alarm** volume and logs the minutes, app or no app. Web and native log
+  the same uid, so it counts once. Alarm symbol in the status bar while it runs.
+- The gong plays inside the broadcast, which Android ends after 10 s: keep the file under 9 s.
+  It is synthesised by `scripts/make-gong.mjs`.
+
+Tested on the emulator: screen locked (gong 0.1 s after the end), app killed with the screen
+off, from the reminder with the app dead, end early, Done. Deep sleep could not be forced there,
+Android refuses it with an alarm clock pending.
+
+Also tested there: both reminders with the app dead, six goals in dark mode, the Sunday sums, and
+uninstall, reinstall, restore from the file (all goals, days and taps back).
+
+**Not seen or heard on a phone yet**: loudness of the gong, Do Not Disturb, battery saving, and how
+his phone draws the reminder rows.
+
 ## Notifications (native)
 
 No plugin from npm: `RemindersPlugin` (in-app Capacitor plugin, registered in

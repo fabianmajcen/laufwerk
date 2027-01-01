@@ -1,8 +1,9 @@
 // Pure daily-challenge predicates: what counts as done, streaks, and the state
 // of one challenge on one day. The Today card, the week strip, the widget
 // payload and the notification text all read these, so they cannot disagree.
-import type { ChallengeLogRow, ChallengeRow } from "../db/schema";
-import { addDays } from "../format";
+import type { ChallengeLogRow, ChallengePart, ChallengeRow } from "../db/schema";
+import { addDays, isoDate } from "../format";
+import { weekStartOf } from "./weekly";
 
 /** done: target met · open: today, not yet · missed: a past day it applied to ·
  *  na: the future, or before the challenge existed (never counts against it) */
@@ -14,6 +15,20 @@ export function logId(date: string, challengeId: string): string {
 
 export function isLogDone(log: ChallengeLogRow | undefined): boolean {
   return !!log && log.amount >= Math.max(1, log.target);
+}
+
+/** The taps of a day; one logged before taps were kept counts as a single one. */
+export function partsOf(l: ChallengeLogRow): ChallengePart[] {
+  return l.parts ?? (l.amount > 0 ? [{ u: `${l.id}|base`, n: l.amount, at: l.updatedAt, src: l.source ?? "app" }] : []);
+}
+
+/** The same day from two places: every tap once, whichever side it is on. */
+export function mergeLogs(a: ChallengeLogRow, b: ChallengeLogRow): ChallengeLogRow {
+  const [newer, older] = a.updatedAt >= b.updatedAt ? [a, b] : [b, a];
+  const byUid = new Map(partsOf(newer).map((p) => [p.u, p]));
+  for (const p of partsOf(older)) if (!byUid.has(p.u)) byUid.set(p.u, p);
+  const parts = [...byUid.values()].sort((x, y) => x.at - y.at);
+  return { ...newer, parts, amount: Math.max(0, parts.reduce((s, p) => s + p.n, 0)) };
 }
 
 export function dayState(c: ChallengeRow, date: string, today: string, log: ChallengeLogRow | undefined): DayState {
@@ -59,6 +74,12 @@ export interface ChallengeToday {
   recent: { done: number; days: number };
   /** every date it was done, for the history grid */
   doneDates: Set<string>;
+  /** everything logged this calendar year, in the challenge's unit */
+  year: number;
+  /** and since Monday */
+  week: number;
+  /** ids of today's taps, so the native side knows which of its own are in */
+  filed: string[];
 }
 
 export interface DailyView {
@@ -76,6 +97,7 @@ export function deriveDaily(challenges: ChallengeRow[], logs: ChallengeLogRow[],
     byChallenge.set(l.challengeId, list);
   }
   const monthAgo = addDays(today, -29);
+  const monday = isoDate(weekStartOf(new Date(today + "T12:00:00")));
 
   const items = challenges.map((c): ChallengeToday => {
     const mine = byChallenge.get(c.id) ?? [];
@@ -96,6 +118,9 @@ export function deriveDaily(challenges: ChallengeRow[], logs: ChallengeLogRow[],
       streak: streakOf(doneDates, today),
       recent: { done, days: Math.max(days, 1) },
       doneDates,
+      year: mine.reduce((sum, l) => (l.date.slice(0, 4) === today.slice(0, 4) ? sum + l.amount : sum), 0),
+      week: mine.reduce((sum, l) => (l.date >= monday && l.date <= today ? sum + l.amount : sum), 0),
+      filed: (todayLog?.parts ?? []).filter((p) => p.src !== "app").map((p) => p.u),
     };
   });
 

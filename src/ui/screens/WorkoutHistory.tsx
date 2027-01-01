@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Card, EmptyState } from "../components/ScreenHeader";
 import { Sheet, SheetButton } from "../components/Sheet";
-import { getRecentWorkoutSessions, getWorkoutSessions, deleteWorkoutSession, setSessionNote } from "../../lib/db/workouts";
+import { getRecentWorkoutSessions, getWorkoutPlan, getWorkoutSessions, deleteWorkoutSession, setSessionNote } from "../../lib/db/workouts";
 import { setsDone } from "../../lib/derive/workout";
 import { weekStartOf } from "../../lib/derive/weekly";
 import { isoDate, fmtDuration } from "../../lib/format";
@@ -120,6 +120,8 @@ export function WorkoutHistory() {
 function SessionSheet({ session, onClose }: { session: WorkoutSessionRow; onClose: () => void }) {
   const [note, setNote] = useState(session.note ?? "");
   const mins = Math.round(((session.endedAt ?? session.startedAt) - session.startedAt) / 60000);
+  const plan = useLiveQuery(() => getWorkoutPlan(session.planId), [session.planId]);
+  const reps = Object.entries(session.reps ?? {}).filter(([, list]) => list.length);
   return (
     <Sheet
       title={`Day ${session.planId} · ${session.planTitle}`}
@@ -132,7 +134,17 @@ function SessionSheet({ session, onClose }: { session: WorkoutSessionRow; onClos
       }`}
       onClose={onClose}
     >
-      {/* one free line, for the progression actually used — not rep tracking */}
+      {reps.length > 0 && (
+        <div className="rounded-xl bg-page px-3 py-2 text-[13px]">
+          {reps.map(([id, list]) => (
+            <div key={id} className="flex justify-between gap-3 py-0.5">
+              <span className="min-w-0 truncate text-ink-2">{plan?.exercises.find((e) => e.id === id)?.name ?? id}</span>
+              <span className="tnum shrink-0 font-medium">{list.join(", ")}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {/* one free line, for the progression actually used */}
       <input
         value={note}
         onChange={(e) => setNote(e.target.value)}

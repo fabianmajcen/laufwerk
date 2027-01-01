@@ -1,4 +1,4 @@
-// Mock-mode "sync": seeds Dexie from public/fixtures/ (built by scripts/make-fixtures.mjs
+// Mock-mode "sync": seeds Dexie from fixtures/ (built by scripts/make-fixtures.mjs
 // from the real PC exports). Replaces the sync layer, not the client — the UI reads
 // Dexie exactly as in production. Active when VITE_MOCK=1.
 import { db } from "../lib/db/schema";
@@ -27,7 +27,7 @@ export async function seedFixturesIfNeeded() {
   for (const a of activities) {
     try {
       const data: ActivityData = await fetchJson(`/fixtures/activityData/${a.activityId}.json`);
-      if (sampleHrZones && a.activityId === 23574653884) data.hrZones = sampleHrZones;
+      if (sampleHrZones && a === activities[0]) data.hrZones = sampleHrZones;
       await putActivityData(data);
     } catch {
       // fixture missing for this activity - fine, summary-only

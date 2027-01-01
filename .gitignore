@@ -23,9 +23,26 @@ dist-ssr
 *.sln
 *.sw?
 
-# personal data fixtures (regenerable via npm run fixtures)
+# real runs, sleep and profile, for mock mode only (npm run fixtures). NEVER put
+# this under public/: vite and cap sync pack that whole folder into the APK
+fixtures/
 public/fixtures/
+
+# exported data
+laufwerk-backup*.json
+laufwerk-20*.json
 # android build outputs handled by android/.gitignore once added
 
 # release artifacts
 laufwerk-v*.apk
+
+# never publish: this repo is public
+*.keystore
+*.jks
+google-services.json
+*service-account*.json
+
+# Claude Code, personal to one machine
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md

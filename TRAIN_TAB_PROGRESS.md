@@ -354,6 +354,24 @@ The picker only offers what makes sense: no second workout or run, no rest day o
 day already trained, and where an action replaces something the label says "instead"
 so the removal is not a surprise.
 
+## Real reps per set (v0.2.56)
+
+- Exercises of kind "reps" log a number (`session.reps`), no longer only a tick. The counter starts at
+  the same set of last time, so a normal set is still one tap; it can be typed, and corrected during
+  the rest. "Last time 8, 7, 6" shows on the step.
+- Reps fill the daily goal of the same name (`goalReps.ts`: "Pull-ups (weighted)" -> "Pull-ups"). Undo
+  takes them back. Discarding a session keeps them: they were done.
+- Fixed with it: Start over a minimized workout reopens that one; closing the "left running" question
+  asks again next time instead of discarding; interrupted sessions keep their real length (`lastAt`).
+
+## Garmin sync (v0.2.56)
+
+- All activities are listed once, back to the first; tracks are fetched for every run that lacks one,
+  newest first, and an interrupted import goes on where it stopped. The history window is for
+  sleep, stress and HRV only.
+- A failed request is no longer stored as "no data", and a sync with failures is not "complete".
+  Ingest v3 fetches every run once more to repair old gaps. Tested against a fake Garmin only.
+
 ## Hazards (do not rediscover)
 
 1. **Never add `version:` to settings `persist` without `migrate`** — it discards all his

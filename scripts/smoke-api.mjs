@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FIXTURES = join(here, "..", "public", "fixtures");
+const FIXTURES = join(here, "..", "fixtures");
 const TOKEN_FILE = join(homedir(), ".garmin_tokens", "garmin_tokens.json");
 const WELLNESS_DAYS = Number(process.argv[2] ?? 7);
 
@@ -165,4 +165,4 @@ console.log("\n=== SUMMARY ===");
 const bad = results.filter((r) => r.status !== 200);
 console.log(`${results.length} requests, ${results.length - bad.length} OK, ${bad.length} non-200`);
 for (const b of bad) console.log(`  ${b.status} ${b.name}`);
-console.log(`wellness fixture rows: ${wellnessRows.length} -> public/fixtures/wellness.json`);
+console.log(`wellness fixture rows: ${wellnessRows.length} -> fixtures/wellness.json`);

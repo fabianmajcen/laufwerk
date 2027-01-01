@@ -1,13 +1,16 @@
 package at.fmajcen.laufwerk;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
 import androidx.core.app.NotificationManagerCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -32,7 +35,7 @@ import java.lang.ref.WeakReference;
 public class RemindersPlugin extends Plugin {
 
     /** For the receiver, which runs outside any plugin call but in the same
-     *  process: a Done tapped while the app is open is filed straight away. */
+     *  process: a tap made while the app is open is filed straight away. */
     private static WeakReference<RemindersPlugin> instance = new WeakReference<>(null);
 
     @Override
@@ -135,9 +138,54 @@ public class RemindersPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void consumeCompletions(PluginCall call) {
+    public void pendingTaps(PluginCall call) {
         JSObject o = new JSObject();
-        o.put("items", DailyReminders.takePending(getContext()));
+        o.put("items", DailyReminders.pendingTaps(getContext()));
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void ackTaps(PluginCall call) {
+        JSArray uids = call.getArray("uids");
+        if (uids != null) DailyReminders.ackTaps(getContext(), uids);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void startTimer(PluginCall call) {
+        String uid = call.getString("uid");
+        String id = call.getString("id");
+        String date = call.getString("date");
+        Integer minutes = call.getInt("minutes");
+        Long endsAt = call.getLong("endsAt");
+        if (uid == null || id == null || date == null || minutes == null || endsAt == null) {
+            call.reject("timer incomplete");
+            return;
+        }
+        GoalTimer.start(getContext(), uid, id, minutes, date, endsAt);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void cancelTimer(PluginCall call) {
+        GoalTimer.cancel(getContext(), call.getString("uid"));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void previewGong(PluginCall call) {
+        GoalTimer.playGong(getContext(), null);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void alarmVolume(PluginCall call) {
+        boolean control = Boolean.TRUE.equals(call.getBoolean("control", false));
+        getActivity().runOnUiThread(() -> getActivity().setVolumeControlStream(
+                control ? AudioManager.STREAM_ALARM : AudioManager.USE_DEFAULT_STREAM_TYPE));
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        JSObject o = new JSObject();
+        o.put("volume", am != null ? am.getStreamVolume(AudioManager.STREAM_ALARM) : 1);
         call.resolve(o);
     }
 

@@ -35,10 +35,16 @@ export interface Features {
 }
 
 export interface ReminderParams {
-  /** a morning heads-up on days with a run (or workout) in the week plan */
+  /** two reminders a day, each with every daily goal; times are local "HH:MM" */
+  morning: boolean;
+  morningAt: string;
+  evening: boolean;
+  eveningAt: string;
+  /** the week in numbers, on Sundays */
+  sunday: boolean;
+  sundayAt: string;
+  /** mention a planned run or workout in the morning one */
   planned: boolean;
-  /** local "HH:MM" */
-  plannedAt: string;
 }
 
 interface SettingsState {
@@ -77,7 +83,15 @@ export const useSettings = create<SettingsState>()(
         defaultRestSec: 90,
       },
       features: { workouts: true, daily: true },
-      reminders: { planned: false, plannedAt: "07:30" },
+      reminders: {
+        morning: true,
+        morningAt: "07:30",
+        evening: true,
+        eveningAt: "20:30",
+        sunday: true,
+        sundayAt: "19:00",
+        planned: true,
+      },
       set: (partial) => set(partial),
       setPlan: (partial) => set((s) => ({ plan: { ...s.plan, ...partial } })),
       setWorkouts: (partial) => set((s) => ({ workouts: { ...s.workouts, ...partial } })),

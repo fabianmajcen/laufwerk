@@ -1,14 +1,14 @@
-// Add or edit one daily challenge: name, daily amount and unit, an optional
-// reminder time, and a colour. Presets open here pre-filled rather than being
-// added on tap, so the reminder a preset brings along is visible before it is
-// set.
+// Add or edit one daily challenge: name, daily amount and unit, and a colour.
+// Presets open here pre-filled. Reminders are not set per goal: the morning and
+// the evening one (Settings) have all of them.
 import { useState } from "react";
 import { Sheet, SheetButton } from "../components/Sheet";
 import { addChallenge, archiveChallenge, updateChallenge, type ChallengeDraft } from "../../lib/db/daily";
-import { CHALLENGE_COLORS, CHALLENGE_PRESETS, UNIT_OPTIONS, challengeCss, unitWord } from "../../lib/daily/presets";
+import { CHALLENGE_COLORS, CHALLENGE_PRESETS, UNIT_OPTIONS, addSteps, challengeCss, isCheckOnly, isTimed, unitWord } from "../../lib/daily/presets";
 import { requestReminderPermission } from "../../lib/reminders";
 import type { ChallengeRow } from "../../lib/db/schema";
 import { tapFeedback } from "../../lib/haptics";
+import { useSettings } from "../../store/settingsStore";
 
 export type EditorTarget =
   | { mode: "add"; draft: ChallengeDraft; presetId?: string }
@@ -20,13 +20,21 @@ export function ChallengeEditor({ target, onClose }: { target: EditorTarget; onC
   const [amount, setAmount] = useState(String(initial.target));
   const [unit, setUnit] = useState(initial.unit);
   const [unitLabel, setUnitLabel] = useState(initial.unitLabel ?? "");
-  const [remind, setRemind] = useState(initial.remindAt != null);
-  const [time, setTime] = useState(initial.remindAt ?? "07:30");
+  const remindersOn = useSettings((s) => s.reminders.morning || s.reminders.evening);
   const [color, setColor] = useState(initial.color);
+  // empty = follow the target ("+10 +20" for 50); only what he types is stored
+  const [stepA, setStepA] = useState(initial.steps?.[0] ? String(initial.steps[0]) : "");
+  const [stepB, setStepB] = useState(initial.steps?.[1] ? String(initial.steps[1]) : "");
   const [busy, setBusy] = useState(false);
 
   const target_ = Math.round(Number(amount));
-  const valid = name.trim().length > 0 && Number.isFinite(target_) && target_ >= 1 && /^\d{1,2}:\d{2}$/.test(time);
+  const valid = name.trim().length > 0 && Number.isFinite(target_) && target_ >= 1;
+
+  const counted = !isCheckOnly({ unit, target: target_ });
+  const autoSteps = valid ? addSteps({ unit, target: target_ }) : [];
+  const typedSteps = [stepA || autoSteps[0], stepB || autoSteps[1]].map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const ownSteps =
+    counted && (stepA || stepB) ? [...new Set(typedSteps)].sort((a, b) => a - b) : undefined;
 
   const save = async () => {
     if (!valid || busy) return;
@@ -36,8 +44,8 @@ export function ChallengeEditor({ target, onClose }: { target: EditorTarget; onC
       unit,
       unitLabel: unit === "custom" ? unitLabel.trim() || undefined : undefined,
       target: target_,
+      steps: ownSteps,
       color,
-      remindAt: remind ? time : null,
     };
     if (target.mode === "add") await addChallenge(draft, target.presetId);
     else await updateChallenge(target.challenge.id, draft);
@@ -45,7 +53,7 @@ export function ChallengeEditor({ target, onClose }: { target: EditorTarget; onC
     // Ask for the notification permission at the moment it is obviously
     // needed, so the system prompt arrives with its reason on screen. A
     // refusal is surfaced by the banner on the daily screen and in Settings.
-    if (remind) await requestReminderPermission();
+    if (target.mode === "add" && remindersOn) await requestReminderPermission();
     onClose();
   };
 
@@ -105,44 +113,36 @@ export function ChallengeEditor({ target, onClose }: { target: EditorTarget; onC
           {valid
             ? unit === "times" && target_ === 1
               ? "Once a day: one tap and it is done."
-              : `Done at ${target_} ${unitWord({ unit, unitLabel }, target_)}. Log it all at once or in parts.`
+              : `The goal is met at ${target_} ${unitWord({ unit, unitLabel }, target_)}. Anything on top still counts.`
             : "Pick a name and an amount of at least 1."}
         </p>
       </Field>
 
-      <Field label="Reminder">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setRemind((v) => !v)}
-            aria-pressed={remind}
-            className="flex h-11 flex-1 items-center justify-between gap-3 rounded-xl bg-page px-3 text-left active:opacity-70"
-          >
-            <span className="text-[14px] text-ink-2">{remind ? "Notify me at" : "No reminder"}</span>
-            <span
-              aria-hidden
-              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${remind ? "bg-accent" : "bg-grid"}`}
-            >
-              <span
-                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${remind ? "left-[22px]" : "left-0.5"}`}
-              />
+      {counted && (
+        <Field label="+ buttons">
+          <div className="flex items-center gap-2">
+            {[
+              { v: stepA, set: setStepA, auto: autoSteps[0], label: "First + button" },
+              { v: stepB, set: setStepB, auto: autoSteps[1], label: "Second + button" },
+            ].map((s) => (
+              <label key={s.label} className="flex h-11 w-[84px] items-center rounded-xl bg-page px-3 text-[16px] font-semibold">
+                <span className="text-ink-3">+</span>
+                <input
+                  value={s.v}
+                  onChange={(e) => s.set(e.target.value.replace(/[^\d]/g, "").replace(/^0+/, "").slice(0, 4))}
+                  inputMode="numeric"
+                  placeholder={s.auto ? String(s.auto) : ""}
+                  aria-label={s.label}
+                  className="tnum h-full w-0 min-w-0 flex-1 bg-transparent pl-1 text-ink placeholder:text-ink-3"
+                />
+              </label>
+            ))}
+            <span className="text-[12px] leading-snug text-ink-3">
+              {isTimed({ unit }) ? "For time without the timer. Tap the goal to find them." : "Here, in the reminder and on the + widget."}
             </span>
-          </button>
-          {remind && (
-            <input
-              type="time"
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
-              aria-label="Reminder time"
-              className="tnum h-11 w-[104px] shrink-0 rounded-xl bg-page px-2 text-center text-[16px] font-semibold text-ink"
-            />
-          )}
-        </div>
-        {remind && (
-          <p className="mt-1.5 text-[12px] text-ink-3">
-            Only if it is still open then. The notification has a Done button, so you can log it from there.
-          </p>
-        )}
-      </Field>
+          </div>
+        </Field>
+      )}
 
       <Field label="Colour">
         {/* padded so the selection ring is not clipped by the scrolling sheet */}

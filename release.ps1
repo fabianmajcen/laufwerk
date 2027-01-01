@@ -56,12 +56,20 @@ if ($badging -notmatch "versionName='$([regex]::Escape($Version))'") {
   throw "APK verification failed: expected versionName $Version, got: $badging"
 }
 Write-Host "verified: $badging" -ForegroundColor Green
+# the repo and this APK are public: nothing private may be inside
+& .\scripts\check-apk.ps1 -Apk $apk
 
 # --- commit, tag, release ---
 Copy-Item $apk "laufwerk-v$Version.apk" -Force
 git add -A
+Assert-Ok "git add"
+$private = git diff --cached --name-only --diff-filter=d | Where-Object { $_ -match '(^|/)fixtures/|backup.*\.json$|token|\.(apk|jks|keystore)$' }
+if ($private) { git reset -q; throw "These look private and would be published: $($private -join ', ')" }
+git diff --cached --stat
 git -c user.name="Fabian" -c user.email="fabian.majcen@univie.ac.at" commit -q -m "release v$Version"
+Assert-Ok "git commit"
 git tag "v$Version"
+Assert-Ok "git tag"
 git push -q origin main --tags
 Assert-Ok "git push"
 & $gh release create "v$Version" "laufwerk-v$Version.apk" --title "Laufwerk v$Version" --notes "Update via Settings -> Check for update."

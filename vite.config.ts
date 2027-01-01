@@ -2,7 +2,7 @@ import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 
 // Native Garmin Connect app headers, mirrored from the installed python
@@ -63,6 +63,31 @@ function devTokens(): Plugin {
   };
 }
 
+/** Dev-only, mock mode only: serves fixtures/ (real runs and health data). They
+ *  live outside public/ because everything in there ends up in the APK, and the
+ *  APK is public. Never part of a build. */
+function devFixtures(): Plugin {
+  const root = resolve("fixtures") + sep;
+  return {
+    name: "laufwerk-dev-fixtures",
+    apply: (_config, { command, mode }) => command === "serve" && mode === "mock",
+    configureServer(server) {
+      server.middlewares.use("/fixtures", (req, res) => {
+        const file = resolve(root, "." + decodeURIComponent((req.url ?? "/").split("?")[0]));
+        try {
+          if (!file.startsWith(root)) throw new Error("outside fixtures");
+          const raw = readFileSync(file);
+          res.setHeader("Content-Type", "application/json");
+          res.end(raw);
+        } catch {
+          res.statusCode = 404;
+          res.end();
+        }
+      });
+    },
+  };
+}
+
 function proxyWithHeaders(target: string): ProxyOptions {
   return {
     target,
@@ -80,7 +105,7 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
-  plugins: [react(), tailwindcss(), devTokens()],
+  plugins: [react(), tailwindcss(), devTokens(), devFixtures()],
   server: {
     proxy: {
       "/gc-api": proxyWithHeaders("https://connectapi.garmin.com"),
