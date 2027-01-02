@@ -1,6 +1,6 @@
 # Wall tablet: plan and decisions
 
-State on 2027-01-01. An old Samsung tablet in a printed frame on the wall, in the room that is
+State on 2027-01-02. An old Samsung tablet in a printed frame on the wall, in the room that is
 both office and home gym. It shows the daily goals and the year, takes + taps, and runs
 workouts. **Built and online since 2027-01-01**: https://laufwerk-wall.web.app, connected to the
 phone app through Firebase. He runs it on the tablet and says it works.
@@ -27,6 +27,9 @@ phone app through Firebase. He runs it on the tablet and says it works.
 - **Names are written out** beside the year totals ("Push-ups", "Kilometres run", "Minutes
   meditated"), under the heading "2027 so far": he changed his mind about hiding them, it is at home.
   Totals: reps goals, km, minutes; once-a-day goals have a ring only.
+- **The + panel** (tap the date or the rings): counted goals first, as in the totals, then once-a-day
+  goals, then a workout card that names the next day. Goals in minutes are not in it (decided
+  2027-01-02): he logs meditation with the phone's timer. They keep their ring, calendar dot and total.
 - The picture wanders a few pixels and dims from 23 to 6; the screen is kept on by the page itself;
   the page looks for a new version of itself every half hour.
 

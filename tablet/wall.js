@@ -157,18 +157,29 @@ function press(id){var w=W0,i;if(id==='home'){mode='home';open=false;}else if(id
  else if(id==='undo'){undo();panel='';}else if(id==='skip'){w.skip[w.cur]=1;w.hold=w.rest=w.half=0;panel='';i=w.cur+1<w.p.e.length?w.cur+1:left();if(i<0)stop('done');else w.cur=i;}else if(id==='count')stop('done');else if(id==='drop')stop('drop');
  else if(id.charAt(0)==='j'){w.cur=+id.slice(1);w.hold=w.rest=w.half=0;}else if(id==='rm')fixReps(-1);else if(id==='rp')fixReps(1);remember();}
 
-/* the + buttons, in place of the year strip */
+/* the + buttons, in place of the year strip: counted goals first, as in the totals, then
+   the once-a-day ones. Goals in minutes are left out: he logs those with the phone's timer. */
+function logged(){var o=[],c;for(c=0;c<GOAL.length;c++)if(!GOAL[c].check&&GOAL[c].unit!=='min')o.push(c);for(c=0;c<GOAL.length;c++)if(GOAL[c].check&&GOAL[c].unit!=='min')o.push(c);return o;}
+/* width of the workout card beside the buttons, wide layout only */
+function side(n){return n<5?250:154;}
 /* a counted goal has its one or two steps; a once-a-day goal one wide Done */
-function keys(){var n=GOAL.length,w=(E-L-168)/n,o=[],c,i,st,q=Math.min(396/n,100),y0=1136-n*q,full=port?328:w-18,bw;
- for(c=0;c<n;c++){st=GOAL[c].check?[0]:(GOAL[c].steps||[1]).slice(0,2);bw=(full-(st.length-1)*(port?16:8))/st.length;
-  for(i=0;i<st.length;i++)o.push({c:c,v:st[i],x:(port?424:L+c*w)+i*(bw+(port?16:8)),w:bw,y:port?y0+c*q:654,h:port?Math.min(84,q-10):96,t:GOAL[c].check?(TODAY[c]>=1?'\u2713':'Done'):'+'+st[i]});}return o;}
+function keys(){var G=logged(),n=G.length,w=(E-L-side(n)-18)/n,o=[],c,i,r,st,q=Math.min(366/n,118),y0=1122-n*q,full=port?380:w-18,gap=port?16:8,bw;
+ for(r=0;r<n;r++){c=G[r];st=GOAL[c].check?[0]:(GOAL[c].steps||[1]).slice(0,2);bw=(full-(st.length-1)*gap)/st.length;
+  for(i=0;i<st.length;i++)o.push({c:c,r:r,v:st[i],x:(port?E-full:L+r*w)+i*(bw+gap),w:bw,y:port?y0+r*q:654,h:port?q-16:96,t:GOAL[c].check?(TODAY[c]>=1?'\u2713':'Done'):'+'+st[i]});}return o;}
 function state(c){var g=GOAL[c];return g.check?(TODAY[c]>=1?'done':'open'):AMT[c]+' / '+store.target(g,iso(N));}
-function pad(){var n=GOAL.length,w=(E-L-168)/n,k=keys(),i,b,c;
- for(c=0;c<n;c++){if(port){for(i=0;k[i].c!==c;i++);b=k[i];txt(fit(GOAL[c].name,32,GOAL[c].check?350:230,'500'),L,b.y+b.h/2+11,32,INK,'left','500');if(!GOAL[c].check)txt(state(c),396,b.y+b.h/2+10,27,TODAY[c]>=1?INK:M,'right');}
-  else{txt(fit(GOAL[c].name,n>5?21:24,w-18,'500'),L+c*w,606,n>5?21:24,INK,'left','500');txt(state(c),L+c*w,636,22,TODAY[c]>=1?INK:M);}}
- for(i=0;i<k.length;i++){b=k[i];box(b.x,b.y,b.w,b.h,14);
-  x.fillStyle=P[b.c];x.globalAlpha=hot===i?1:0.26;x.fill();x.globalAlpha=1;txt(b.t,b.x+b.w/2,b.y+b.h/2+11,n>5?28:32,hot===i?'#000':INK,'center','500');}
- if(port){if(LOG.length)btn('undoLog',L,1144,184,88,'Undo',0,30);if(PLANS().length)btn('workout',L+200,1144,E-L-200,88,'Workout',1,34);}else{if(PLANS().length)btn('workout',E-154,584,154,80,'Workout',1,28);if(LOG.length)btn('undoLog',E-154,676,154,74,'Undo',0,26);}}
+/* opens the three plans; says which one is next */
+function card(a,b,w,hh){var p=PLANS()[0],big=w>=240,y=b+hh/2;if(!p)return;box(a,b,w,hh,16);x.fillStyle='#1f1e1c';x.fill();BT.push(['workout',a,b,w,hh]);
+ if(!big){txt('Workout',a+w/2,y-2,28,INK,'center','500');txt('Day '+p.k,a+w/2,y+28,22,M,'center');return;}
+ txt('Workout',a+24,y-3,port?36:32,INK,'left','500');txt(fit('Day '+p.k+(port?', '+p.t:''),port?26:22,w-118),a+24,y+(port?33:28),port?26:22,M);
+ disc(a+w-48,y,28,ramp(0.45));x.beginPath();x.moveTo(a+w-56,y-13);x.lineTo(a+w-34,y);x.lineTo(a+w-56,y+13);x.closePath();x.fillStyle='#000';x.fill();}
+function pad(){var k=keys(),n=logged().length,w=(E-L-side(n)-18)/n,i,b,c,y,z,u=LOG.length>0;
+ for(i=0;i<k.length;i++){b=k[i];c=b.c;if(!i||k[i-1].r!==b.r){if(port){y=b.y+b.h/2;z=b.h>80?34:28;
+    if(GOAL[c].check)txt(fit(GOAL[c].name,z,300,'500'),L,y+z*0.35,z,INK,'left','500');else{txt(fit(GOAL[c].name,z,300,'500'),L,y-3,z,INK,'left','500');txt(state(c),L,y+z*0.9,z-7,TODAY[c]>=1?INK:M);}}
+   else{z=n>5?21:n>3?24:28;txt(fit(GOAL[c].name,z,w-18,'500'),L+b.r*w,604,z,INK,'left','500');txt(state(c),L+b.r*w,636,22,TODAY[c]>=1?INK:M);}}
+  box(b.x,b.y,b.w,b.h,14);x.fillStyle=P[c];x.globalAlpha=hot===i?1:0.26;x.fill();x.globalAlpha=1;txt(b.t,b.x+b.w/2,b.y+b.h/2+12,n>5?28:34,hot===i?'#000':INK,'center','500');}
+ /* Undo only takes its room once there is something to undo */
+ if(port){card(L,1130,E-L-(u?176:0),102);if(u)btn('undoLog',E-160,1130,160,102,'Undo',0,30);}
+ else{w=side(n);card(E-w,584,w,u?84:166);if(u)btn('undoLog',E-w,680,w,70,'Undo',0,26);}}
 /* AMOLED: the picture wanders a few pixels, and rests in the dark at night */
 var awake=0;
 function night(){var h=new Date().getHours();return mode==='home'&&!open&&(h>=23||h<6)&&now()>awake;}
